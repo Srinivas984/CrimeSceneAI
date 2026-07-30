@@ -1,0 +1,294 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Button } from '../components/common/Button'
+import { LoadingSpinner } from '../components/common/LoadingSpinner'
+import { Panel } from '../components/common/Panel'
+import { StatusBadge } from '../components/common/StatusBadge'
+import { getCase, getCases } from '../services/api/cases'
+
+const statusTone = {
+  COMPLETED: 'success',
+  COMPLETED_WITH_WARNINGS: 'evidence',
+  FAILED: 'evidence',
+  PROCESSING: 'evidence',
+  UPLOADED: 'system',
+}
+
+const formatDateTime = (value) => {
+  if (!value) return '—'
+
+  const date = new Date(value)
+
+  if (Number.isNaN(date.getTime())) return value
+
+  return new Intl.DateTimeFormat('en-US', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date)
+}
+
+const formatConfidence = (value) => `${(value * 100).toFixed(1)}%`
+
+function WorkspaceSectionHeader({ title, label }) {
+  return <div className="flex items-center justify-between border-b border-line pb-4">
+    <h2 className="text-base font-semibold text-ink">{title}</h2>
+    <span className="technical-label text-muted">{label}</span>
+  </div>
+}
+
+function WorkspaceErrorState({ message, onRetry }) {
+  return <div className="rounded-sm border border-evidence bg-panel p-5 text-sm text-ink">
+    <p className="technical-label text-evidence">Workspace unavailable</p>
+    <p className="mt-2 leading-6">{message}</p>
+    <Button className="mt-4" variant="secondary" onClick={onRetry}>Retry</Button>
+  </div>
+}
+
+function WorkspaceEmptyState({ message }) {
+  return <div className="rounded-sm border border-line bg-panel p-5 text-sm text-muted">
+    {message}
+  </div>
+}
+
+export function WorkspacePage() {
+  const [cases, setCases] = useState([])
+  const [selectedCaseId, setSelectedCaseId] = useState(null)
+  const [selectedCaseDetails, setSelectedCaseDetails] = useState(null)
+  const [casesLoading, setCasesLoading] = useState(true)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [casesError, setCasesError] = useState(null)
+  const [detailError, setDetailError] = useState(null)
+
+  const selectedCaseSummary = useMemo(() => cases.find((caseItem) => caseItem.id === selectedCaseId) ?? null, [cases, selectedCaseId])
+
+  useEffect(() => {
+    let ignore = false
+
+    const loadCases = async () => {
+      setCasesLoading(true)
+      setCasesError(null)
+
+      try {
+        const response = await getCases()
+
+        if (ignore) return
+
+        setCases(response)
+
+        if (response.length > 0) {
+          setSelectedCaseId((currentSelectedCaseId) => currentSelectedCaseId ?? response[0].id)
+        } else {
+          setSelectedCaseId(null)
+          setSelectedCaseDetails(null)
+        }
+      } catch (error) {
+        if (ignore) return
+
+        setCasesError(error.response?.data?.detail ?? 'The workspace cases could not be loaded from the backend.')
+      } finally {
+        if (!ignore) setCasesLoading(false)
+      }
+    }
+
+    loadCases()
+
+    return () => {
+      ignore = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!selectedCaseId) return undefined
+
+    let ignore = false
+
+    const loadCase = async () => {
+      setDetailLoading(true)
+      setDetailError(null)
+
+      try {
+        const response = await getCase(selectedCaseId)
+
+        if (ignore) return
+
+        setSelectedCaseDetails(response)
+      } catch (error) {
+        if (ignore) return
+
+        setDetailError(error.response?.data?.detail ?? 'The selected case could not be loaded from the backend.')
+        setSelectedCaseDetails(null)
+      } finally {
+        if (!ignore) setDetailLoading(false)
+      }
+    }
+
+    loadCase()
+
+    return () => {
+      ignore = true
+    }
+  }, [selectedCaseId])
+
+  const retryCases = () => {
+    setCases([])
+    setSelectedCaseId(null)
+    setSelectedCaseDetails(null)
+    setCasesLoading(true)
+
+    getCases()
+      .then((response) => {
+        setCases(response)
+
+        if (response.length > 0) {
+          setSelectedCaseId(response[0].id)
+        }
+      })
+      .catch((error) => {
+        setCasesError(error.response?.data?.detail ?? 'The workspace cases could not be loaded from the backend.')
+      })
+      .finally(() => {
+        setCasesLoading(false)
+      })
+  }
+
+  const retryCaseDetails = () => {
+    if (!selectedCaseId) return
+
+    setDetailLoading(true)
+    setDetailError(null)
+
+    getCase(selectedCaseId)
+      .then((response) => {
+        setSelectedCaseDetails(response)
+      })
+      .catch((error) => {
+        setDetailError(error.response?.data?.detail ?? 'The selected case could not be loaded from the backend.')
+      })
+      .finally(() => {
+        setDetailLoading(false)
+      })
+  }
+
+  return <div className="mx-auto max-w-[1760px] px-6 py-8 lg:px-10 lg:py-10">
+    <header className="flex flex-col justify-between gap-5 border-b border-line pb-7 md:flex-row md:items-end">
+      <div>
+        <p className="technical-label text-system">Workspace / live backend</p>
+        <h1 className="mt-3 text-3xl font-semibold tracking-tight text-ink">Case workspace</h1>
+        <p className="mt-2 text-base text-muted">Browse live case records, images, detections, and reconstruction data from the backend.</p>
+      </div>
+      <div className="flex items-center gap-4">
+        <span className="technical-label text-muted">{casesLoading ? 'Syncing cases' : `${cases.length} cases loaded`}</span>
+        <StatusBadge tone={casesError ? 'evidence' : 'success'}>{casesError ? 'Backend error' : 'Live data'}</StatusBadge>
+      </div>
+    </header>
+
+    <section className="mt-7 grid gap-5 xl:grid-cols-[360px_minmax(0,1fr)]">
+      <Panel className="overflow-hidden">
+        <WorkspaceSectionHeader title="Cases" label={casesLoading ? 'Loading' : `${cases.length} records`} />
+
+        {casesLoading ? <div className="p-5"><LoadingSpinner label="Loading cases" /></div> : casesError ? <div className="p-5"><WorkspaceErrorState message={casesError} onRetry={retryCases} /></div> : cases.length === 0 ? <div className="p-5"><WorkspaceEmptyState message="No cases are available yet." /></div> : <div className="max-h-[760px] overflow-y-auto">
+          {cases.map((caseItem) => {
+            const isSelected = caseItem.id === selectedCaseId
+
+            return <button key={caseItem.id} type="button" onClick={() => setSelectedCaseId(caseItem.id)} className={`flex w-full flex-col gap-2 border-b border-line px-5 py-4 text-left transition-colors last:border-0 ${isSelected ? 'bg-[#20272d]' : 'hover:bg-[#20272d]'}`}>
+              <div className="flex items-center justify-between gap-4">
+                <span className="font-mono text-xs text-system">{caseItem.id}</span>
+                <StatusBadge tone={statusTone[caseItem.status] ?? 'system'}>{caseItem.status}</StatusBadge>
+              </div>
+              <div>
+                <p className="text-sm font-medium text-ink">{caseItem.title}</p>
+                <p className="mt-1 text-xs text-muted">{caseItem.description || 'No description provided'}</p>
+              </div>
+              <div className="flex items-center justify-between gap-4 text-xs text-muted">
+                <span>{formatDateTime(caseItem.created_at)}</span>
+                <span>{caseItem.image_count} images</span>
+              </div>
+            </button>
+          })}
+        </div>}
+      </Panel>
+
+      <Panel className="p-5">
+        <WorkspaceSectionHeader title="Case details" label={selectedCaseSummary?.id ?? 'Select a case'} />
+
+        {detailLoading ? <div className="py-8"><LoadingSpinner label="Loading case details" /></div> : detailError ? <div className="mt-5"><WorkspaceErrorState message={detailError} onRetry={retryCaseDetails} /></div> : selectedCaseDetails ? <div className="mt-5 space-y-5">
+          <div className="grid gap-4 xl:grid-cols-4">
+            <div>
+              <p className="technical-label text-muted">Case ID</p>
+              <p className="mt-2 break-all font-mono text-sm text-system">{selectedCaseDetails.case.id}</p>
+            </div>
+            <div>
+              <p className="technical-label text-muted">Case title</p>
+              <p className="mt-2 text-sm font-medium text-ink">{selectedCaseDetails.case.title}</p>
+            </div>
+            <div>
+              <p className="technical-label text-muted">Status</p>
+              <div className="mt-2"><StatusBadge tone={statusTone[selectedCaseDetails.case.status] ?? 'system'}>{selectedCaseDetails.case.status}</StatusBadge></div>
+            </div>
+            <div>
+              <p className="technical-label text-muted">Images</p>
+              <p className="mt-2 font-mono text-sm text-ink">{selectedCaseDetails.case.image_count}</p>
+            </div>
+          </div>
+
+          <div className="grid gap-5 xl:grid-cols-2">
+            <Panel className="p-5">
+              <WorkspaceSectionHeader title="Images" label={selectedCaseDetails.images.length} />
+              {selectedCaseDetails.images.length === 0 ? <WorkspaceEmptyState message="No images have been uploaded for this case." /> : <div className="space-y-3 pt-4">
+                {selectedCaseDetails.images.map((image) => <div key={image.id} className="flex items-center justify-between gap-4 border-b border-line pb-3 last:border-0 last:pb-0">
+                  <div>
+                    <p className="text-sm font-medium text-ink">{image.file_name}</p>
+                    <p className="mt-1 text-xs text-muted">{image.file_type} · {image.file_size} bytes</p>
+                  </div>
+                  <span className="font-mono text-xs text-muted">{formatDateTime(image.uploaded_at)}</span>
+                </div>)}
+              </div>}
+            </Panel>
+
+            <Panel className="p-5">
+              <WorkspaceSectionHeader title="Reconstruction" label={selectedCaseDetails.reconstruction ? selectedCaseDetails.reconstruction.status : 'Pending'} />
+              {selectedCaseDetails.reconstruction ? <div className="space-y-4 pt-4 text-sm text-ink">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="technical-label text-muted">Model path</span>
+                  <span className="break-all font-mono text-xs text-system">{selectedCaseDetails.reconstruction.model_path ?? '—'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <span className="technical-label text-muted">Point cloud</span>
+                  <span className="break-all font-mono text-xs text-muted">{selectedCaseDetails.reconstruction.point_cloud_path ?? '—'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <span className="technical-label text-muted">Mesh</span>
+                  <span className="break-all font-mono text-xs text-muted">{selectedCaseDetails.reconstruction.mesh_path ?? '—'}</span>
+                </div>
+                {selectedCaseDetails.reconstruction.error && <p className="rounded-sm border border-evidence bg-[#271c1c] p-3 text-xs leading-6 text-evidence">{selectedCaseDetails.reconstruction.error}</p>}
+              </div> : <WorkspaceEmptyState message="Reconstruction is not available for this case yet." />}
+            </Panel>
+          </div>
+
+          <Panel className="p-5">
+            <WorkspaceSectionHeader title="Detections" label={selectedCaseDetails.detections.length} />
+            {selectedCaseDetails.detections.length === 0 ? <WorkspaceEmptyState message="No detections were stored for this case." /> : <div className="overflow-x-auto pt-4">
+              <table className="min-w-[860px] w-full text-left text-sm">
+                <thead className="border-b border-line text-muted">
+                  <tr>
+                    <th className="px-0 py-3 font-normal">Object</th>
+                    <th className="px-0 py-3 font-normal">Confidence</th>
+                    <th className="px-0 py-3 font-normal">Image</th>
+                    <th className="px-0 py-3 font-normal">Processed image</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {selectedCaseDetails.detections.map((detection) => <tr key={detection.id} className="border-b border-line last:border-0">
+                    <td className="px-0 py-4 text-ink">{detection.object_name}</td>
+                    <td className="px-0 py-4 font-mono text-xs text-system">{formatConfidence(detection.confidence)}</td>
+                    <td className="px-0 py-4 font-mono text-xs text-muted">{detection.image_id}</td>
+                    <td className="px-0 py-4 font-mono text-xs text-muted">{detection.processed_image ?? '—'}</td>
+                  </tr>)}
+                </tbody>
+              </table>
+            </div>}
+          </Panel>
+        </div> : <div className="mt-5 rounded-sm border border-line bg-panel p-5 text-sm text-muted">{selectedCaseSummary ? 'Loading case details from the backend.' : 'Select a case to load its live backend data.'}</div>}
+      </Panel>
+    </section>
+  </div>
+}

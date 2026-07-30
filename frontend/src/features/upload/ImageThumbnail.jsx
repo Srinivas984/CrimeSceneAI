@@ -1,0 +1,3 @@
+export function ImageThumbnail({ image, onRemove }) {
+  return <article className="overflow-hidden border border-line bg-panel"><div className="aspect-[4/3] border-b border-line bg-[#181d21]"><img className="h-full w-full object-cover" src={image.previewUrl} alt={image.name} /></div><div className="p-4"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><h3 className="truncate text-sm font-medium text-ink" title={image.name}>{image.name}</h3><p className="mt-2 technical-label text-muted">{image.size}</p><p className="mt-1 technical-label text-muted">Resolution / pending</p></div><button className="technical-label text-muted hover:text-evidence" onClick={() => onRemove(image.id)}>Remove</button></div></div></article>
+}

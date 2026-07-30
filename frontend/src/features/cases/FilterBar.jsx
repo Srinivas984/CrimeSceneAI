@@ -1,0 +1,4 @@
+export function FilterBar({ onSortChange, onStatusChange, sortOptions, statusOptions, sortValue, statusValue }) {
+  const selectClassName = 'h-11 border border-line bg-panel px-3 text-sm text-ink outline-none focus:border-system'
+  return <div className="flex flex-wrap gap-3"><label className="flex items-center gap-2 technical-label text-muted">Status<select className={selectClassName} value={statusValue} onChange={(event) => onStatusChange(event.target.value)}>{statusOptions.map((status) => <option key={status}>{status}</option>)}</select></label><label className="flex items-center gap-2 technical-label text-muted">Sort<select className={selectClassName} value={sortValue} onChange={(event) => onSortChange(event.target.value)}>{sortOptions.map((sort) => <option key={sort}>{sort}</option>)}</select></label></div>
+}

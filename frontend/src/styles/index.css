@@ -1,0 +1,30 @@
+@import './colors.css';
+@import './typography.css';
+@import './spacing.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* { box-sizing: border-box; }
+
+html { background: var(--color-canvas); }
+
+body {
+  min-width: 320px;
+  margin: 0;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+button, a { -webkit-tap-highlight-color: transparent; }
+
+.blueprint-grid {
+  background-image: linear-gradient(var(--color-line) 1px, transparent 1px), linear-gradient(90deg, var(--color-line) 1px, transparent 1px);
+  background-size: 36px 36px;
+  background-position: -1px -1px;
+}
+
+.scan-line {
+  box-shadow: 0 0 12px rgba(53, 97, 140, 0.4);
+}
