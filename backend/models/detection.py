@@ -1,7 +1,13 @@
 from datetime import datetime
 from uuid import uuid4
 
-from sqlmodel import Field, SQLModel
+from typing import TYPE_CHECKING
+
+from sqlmodel import Field, Relationship, SQLModel
+
+if TYPE_CHECKING:
+    from backend.models.case import Case
+    from backend.models.image import Image
 
 
 class Detection(SQLModel, table=True):
@@ -25,6 +31,8 @@ class Detection(SQLModel, table=True):
 
     object_name: str
 
+    source_class: str | None = None
+
     confidence: float
 
     bbox: str | None = None
@@ -32,3 +40,6 @@ class Detection(SQLModel, table=True):
     processed_image: str | None = None
 
     created_at: datetime = Field(default_factory=datetime.utcnow)
+
+    case: "Case" = Relationship(back_populates="detections")
+    image: "Image" = Relationship(back_populates="detections")

@@ -1,0 +1,19 @@
+import { useEffect, useState } from 'react'
+import { Button } from '../components/common/Button'
+import { ErrorState } from '../components/common/ErrorState'
+import { LoadingSpinner } from '../components/common/LoadingSpinner'
+import { Panel } from '../components/common/Panel'
+import { downloadBenchmark, getAnalytics } from '../services/api/analytics'
+
+const metric = (value, suffix = '') => `${typeof value === 'number' ? value.toLocaleString() : value}${suffix}`
+
+export function AnalyticsPage() {
+  const [data, setData] = useState(null); const [error, setError] = useState(null)
+  const load = async () => { setError(null); try { setData(await getAnalytics()) } catch (requestError) { setError(requestError.response?.data?.detail ?? 'Performance metrics could not be loaded.') } }
+  useEffect(() => { load() }, [])
+  const exportFile = async (format) => { const response = await downloadBenchmark(format); const url = URL.createObjectURL(response.data); const link = document.createElement('a'); link.href = url; link.download = `forensic-benchmarks.${format}`; link.click(); URL.revokeObjectURL(url) }
+  if (error) return <div className="mx-auto max-w-[1760px] px-6 py-8 lg:px-10 lg:py-10"><ErrorState message={error} onRetry={load} /></div>
+  if (!data) return <div className="mx-auto max-w-[1760px] px-6 py-8 lg:px-10 lg:py-10"><LoadingSpinner label="Loading performance analytics" /></div>
+  const cards = [['Evaluated cases', data.case_count], ['Reconstruction success', data.reconstruction_success_rate * 100, '%'], ['Average processing', data.average_processing_seconds, ' s'], ['Average dense points', data.average_dense_points], ['AI latency', data.average_ai_latency_seconds, ' s'], ['Point-cloud storage', data.dataset_statistics.total_point_cloud_bytes, ' bytes']]
+  return <div className="mx-auto max-w-[1760px] px-6 py-8 lg:px-10 lg:py-10"><header className="flex flex-wrap justify-between gap-4 border-b border-line pb-7"><div><p className="technical-label text-system">Evaluation / benchmark framework</p><h1 className="mt-3 text-3xl font-semibold tracking-tight text-ink">Performance Analytics</h1><p className="mt-2 text-base text-muted">Persisted processing, reconstruction, and grounded-reasoning metrics.</p></div><div className="flex gap-3"><Button variant="secondary" onClick={() => exportFile('csv')}>Export CSV</Button><Button onClick={() => exportFile('json')}>Export JSON</Button></div></header><section className="grid gap-4 py-7 sm:grid-cols-2 xl:grid-cols-3">{cards.map(([label, value, suffix]) => <Panel key={label} className="p-5"><p className="technical-label text-muted">{label}</p><p className="mt-3 font-mono text-2xl text-ink">{metric(value, suffix)}</p></Panel>)}</section><Panel className="overflow-hidden"><div className="border-b border-line px-5 py-4"><h2 className="text-base font-semibold text-ink">Case benchmark records</h2></div><div className="overflow-x-auto"><table className="min-w-[1000px] w-full text-left text-sm"><thead className="border-b border-line text-muted"><tr>{['Case', 'Total', 'YOLO', 'COLMAP', 'Graph', 'AI', 'Dense points', 'Success'].map((label) => <th key={label} className="px-5 py-3 font-normal">{label}</th>)}</tr></thead><tbody>{data.rows.map((row) => <tr key={row.case_id} className="border-b border-line last:border-0"><td className="px-5 py-4 font-mono text-xs text-system">{row.case_id}</td><td className="px-5 py-4">{metric(row.total_processing_seconds, ' s')}</td><td className="px-5 py-4">{metric(row.yolo_duration_seconds, ' s')}</td><td className="px-5 py-4">{metric(row.colmap_duration_seconds, ' s')}</td><td className="px-5 py-4">{metric(row.graph_duration_seconds, ' s')}</td><td className="px-5 py-4">{metric(row.ai_duration_seconds, ' s')}</td><td className="px-5 py-4">{metric(row.dense_points)}</td><td className="px-5 py-4">{row.reconstruction_success ? 'Completed' : row.reconstruction_status}</td></tr>)}</tbody></table></div></Panel></div>
+}

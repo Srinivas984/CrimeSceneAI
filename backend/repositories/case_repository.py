@@ -14,12 +14,14 @@ class CaseRepository:
     """
 
     @staticmethod
-    def get_all_cases(session: Session) -> List[Case]:
-        statement = (
-            select(Case)
-            .order_by(Case.created_at.desc())
-        )
-        return list(session.exec(statement).all())
+    def get_all_cases(session: Session, page: int | None = None, page_size: int = 25, sort: str = "created_at", order: str = "desc") -> tuple[List[Case], int]:
+        columns = {"created_at": Case.created_at, "updated_at": Case.updated_at, "id": Case.id, "status": Case.status}
+        column = columns.get(sort, Case.created_at)
+        statement = select(Case).order_by(column.asc() if order.lower() == "asc" else column.desc())
+        total = len(session.exec(select(Case.id)).all())
+        if page is not None:
+            statement = statement.offset((page - 1) * page_size).limit(page_size)
+        return list(session.exec(statement).all()), total
 
     @staticmethod
     def get_case_by_id(
@@ -38,6 +40,7 @@ class CaseRepository:
         statement = (
             select(Image)
             .where(Image.case_id == case_id)
+            .order_by(Image.uploaded_at.asc())
         )
 
         return list(session.exec(statement).all())
@@ -51,6 +54,7 @@ class CaseRepository:
         statement = (
             select(Detection)
             .where(Detection.case_id == case_id)
+            .order_by(Detection.created_at.asc())
         )
 
         return list(session.exec(statement).all())
@@ -67,3 +71,19 @@ class CaseRepository:
         )
 
         return session.exec(statement).first()
+
+    @staticmethod
+    def add_case(session: Session, case: Case) -> None:
+        session.add(case)
+
+    @staticmethod
+    def add_image(session: Session, image: Image) -> None:
+        session.add(image)
+
+    @staticmethod
+    def add_detection(session: Session, detection: Detection) -> None:
+        session.add(detection)
+
+    @staticmethod
+    def add_reconstruction(session: Session, reconstruction: Reconstruction) -> None:
+        session.add(reconstruction)

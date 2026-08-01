@@ -1,8 +1,12 @@
-import { Link, NavLink } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { StatusBadge } from '../common/StatusBadge'
 import { ROUTES } from '../../constants/routes'
 
-const links = ['Overview', 'Workspace', 'Method']
+const links = [
+  { label: 'Overview', target: '#overview' },
+  { label: 'Workspace', target: '#workspace' },
+  { label: 'Method', target: '#method' },
+]
 
 export function Navbar() {
   return <header className="border-b border-line">
@@ -13,7 +17,7 @@ export function Navbar() {
           SceneTrace
         </Link>
         <div className="hidden items-center gap-9 md:flex">
-          {links.map((link, index) => <NavLink key={link} to={ROUTES.landing} className={`text-sm ${index === 0 ? 'text-ink' : 'text-muted'} hover:text-ink`}>{link}</NavLink>)}
+          {links.map((link, index) => <a key={link.label} href={link.target} className={`text-sm ${index === 0 ? 'text-ink' : 'text-muted'} hover:text-ink`}>{link.label}</a>)}
         </div>
       </div>
       <div className="hidden items-center gap-8 md:flex"><StatusBadge tone="success">System operational</StatusBadge><span className="technical-label text-muted">IN / FSL-07</span></div>

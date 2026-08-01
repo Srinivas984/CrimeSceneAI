@@ -1,7 +1,13 @@
 from datetime import datetime
 from uuid import uuid4
 
-from sqlmodel import Field, SQLModel
+from typing import TYPE_CHECKING
+
+from sqlmodel import Field, Relationship, SQLModel
+
+if TYPE_CHECKING:
+    from backend.models.case import Case
+    from backend.models.detection import Detection
 
 
 class Image(SQLModel, table=True):
@@ -27,3 +33,6 @@ class Image(SQLModel, table=True):
     file_size: int
 
     uploaded_at: datetime = Field(default_factory=datetime.utcnow)
+
+    case: "Case" = Relationship(back_populates="images")
+    detections: list["Detection"] = Relationship(back_populates="image")

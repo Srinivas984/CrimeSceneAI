@@ -30,10 +30,18 @@ dist/
 Thumbs.db
 
 # Data
-data/processed/
-data/outputs/
+data/database/
+data/raw/
+data/public/
+data/datasets/
+validation-artifacts/
+cache/
+logs/
 
 # Models
 models/*.pt
 models/*.pth
 models/*.onnx
+models/evidence_yolov8.pt
+training/datasets/
+training/runs/

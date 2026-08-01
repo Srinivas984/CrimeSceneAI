@@ -1,147 +1,87 @@
-import os
-import shutil
-from datetime import UTC, datetime
-from typing import List
-from uuid import uuid4
+import logging
+import time
+from typing import Annotated
 
-from fastapi import APIRouter, File, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlmodel import Session
 
 from backend.database.engine import engine
-from backend.detection.detector import detect_objects
-from backend.models.case import Case
-from backend.models.detection import Detection
-from backend.models.image import Image
-from backend.models.reconstruction import Reconstruction
-from backend.reconstruction.reconstructor import reconstruct
+from backend.schemas import UploadResponse
+from backend.config.settings import MAX_REQUEST_BYTES, MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILES
+from backend.services.upload_service import ValidatedUpload, store_upload_intake, validate_uploads
+from backend.jobs.manager import job_manager
+from backend.jobs.service import create_job
+from backend.services.evaluation_service import EvaluationService
+from backend.api.dependencies import require_roles
+from backend.models.user import User
 
 router = APIRouter(
     prefix="/api",
     tags=["Upload"],
 )
 
-UPLOAD_DIR = "data/raw"
+logger = logging.getLogger("forensic.api.upload")
 
 
-@router.post("/upload")
+async def _read_limited(file: UploadFile, limit: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := await file.read(1024 * 1024):
+        total += len(chunk)
+        if total > limit:
+            raise ValueError(f"{file.filename or 'upload'}: file exceeds the allowed size")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+@router.post("/upload", response_model=UploadResponse, status_code=201)
 async def upload_images(
-    files: List[UploadFile] = File(...)
+    files: Annotated[list[UploadFile], File(...)],
+    _user: User = Depends(require_roles("ADMIN", "INVESTIGATOR")),
 ):
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    intake_started = time.perf_counter()
+    if len(files) > MAX_UPLOAD_FILES:
+        raise HTTPException(status_code=422, detail=f"A maximum of {MAX_UPLOAD_FILES} images may be uploaded at once")
+    uploads = []
+    request_total = 0
+    for file in files:
+        try:
+            content = await _read_limited(file, MAX_UPLOAD_FILE_BYTES)
+        except ValueError as error:
+            raise HTTPException(status_code=413, detail=str(error)) from error
+        request_total += len(content)
+        if request_total > MAX_REQUEST_BYTES:
+            raise HTTPException(status_code=413, detail="Upload request exceeds the allowed total size")
+        uploads.append(ValidatedUpload(
+            original_name=file.filename or "unnamed-image",
+            content_type=file.content_type or "",
+            content=content,
+        ))
 
-    case_id = str(uuid4())
-    case_folder = os.path.join(UPLOAD_DIR, case_id)
-    os.makedirs(case_folder, exist_ok=True)
+    try:
+        validate_uploads(uploads)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
-    detections_response = []
+    try:
+        with Session(engine) as session:
+            case = store_upload_intake(session, uploads)
+            job = create_job(session, case.id)
+            EvaluationService.record_upload_duration(session, case.id, time.perf_counter() - intake_started)
+            case_id = case.id
+            job_id = job.id
+            job_status = job.status
+        job_manager.enqueue(job_id)
+    except Exception:
+        logger.exception("upload_intake_failed files=%s", len(uploads))
+        raise HTTPException(status_code=500, detail="Evidence intake failed") from None
 
-    with Session(engine) as session:
-
-        case = Case(
-            id=case_id,
-            title=f"Case {case_id[:8]}",
-            description="Crime Scene Upload",
-            status="UPLOADED",
-            image_count=len(files),
-            created_at=datetime.now(UTC),
-            updated_at=datetime.now(UTC),
-        )
-
-        session.add(case)
-
-        for file in files:
-
-            filepath = os.path.join(case_folder, file.filename)
-
-            with open(filepath, "wb") as buffer:
-                shutil.copyfileobj(file.file, buffer)
-
-            image = Image(
-                case_id=case_id,
-                file_name=file.filename,
-                file_path=filepath,
-                file_type=file.content_type,
-                file_size=os.path.getsize(filepath),
-                uploaded_at=datetime.now(UTC),
-            )
-
-            session.add(image)
-            session.flush()  # Generate image.id before using it
-
-            result = detect_objects(filepath)
-
-            # Save detections to database
-            for detection in result["detections"]:
-
-                detection_record = Detection(
-                    case_id=case_id,
-                    image_id=image.id,
-                    object_name=detection["class"],
-                    confidence=detection["confidence"],
-                    bbox=None,
-                    processed_image=result["processed_image"],
-                )
-
-                session.add(detection_record)
-
-            detections_response.append(
-                {
-                    "image": file.filename,
-                    "objects": result["detections"],
-                    "processed_image": result["processed_image"],
-                }
-            )
-
-        reconstruction_response = None
-
-        # Run reconstruction only if enough images exist
-        if len(files) >= 5:
-
-            try:
-
-                reconstruction_result = reconstruct(case_folder)
-
-                reconstruction_record = Reconstruction(
-                    case_id=case_id,
-                    status="COMPLETED",
-                    model_path=str(reconstruction_result),
-                    point_cloud_path=None,
-                    mesh_path=None,
-                    error=None,
-                    created_at=datetime.now(UTC),
-                    updated_at=datetime.now(UTC),
-                )
-
-                session.add(reconstruction_record)
-
-                reconstruction_response = reconstruction_result
-
-            except Exception as e:
-
-                reconstruction_record = Reconstruction(
-                    case_id=case_id,
-                    status="FAILED",
-                    model_path=None,
-                    point_cloud_path=None,
-                    mesh_path=None,
-                    error=str(e),
-                    created_at=datetime.now(UTC),
-                    updated_at=datetime.now(UTC),
-                )
-
-                session.add(reconstruction_record)
-
-                reconstruction_response = {
-                    "status": "failed",
-                    "error": str(e),
-                }
-
-        session.commit()
-
-    return {
-        "message": "Upload completed successfully",
-        "case_id": case_id,
-        "images_uploaded": len(files),
-        "detections": detections_response,
-        "reconstruction": reconstruction_response,
-    }
+    return UploadResponse(
+        message="Evidence accepted and processing queued",
+        case_id=case_id,
+        images_uploaded=len(uploads),
+        detections=[],
+        reconstruction=None,
+        job_id=job_id,
+        job_status=job_status,
+    )

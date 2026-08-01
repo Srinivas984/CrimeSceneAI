@@ -1,0 +1,23 @@
+{
+  "classes": [
+    { "id": "knife", "name": "Knife", "aliases": ["knife"] },
+    { "id": "gun", "name": "Gun", "aliases": ["gun", "firearm", "pistol", "rifle", "handgun", "shotgun"] },
+    { "id": "blood-stain", "name": "Blood Stain", "aliases": ["blood stain", "blood"] },
+    { "id": "shell-casing", "name": "Shell Casing", "aliases": ["shell casing", "cartridge"] },
+    { "id": "broken-glass", "name": "Broken Glass", "aliases": ["broken glass", "glass"] },
+    { "id": "footprint", "name": "Footprint", "aliases": ["footprint", "shoe", "shoe print", "shoe-print"] },
+    { "id": "fingerprint-marker", "name": "Fingerprint Marker", "aliases": ["fingerprint marker", "fingerprint", "finger print", "finger-print"] },
+    { "id": "mobile-phone", "name": "Mobile Phone", "aliases": ["cell phone", "mobile phone", "phone"] },
+    { "id": "wallet", "name": "Wallet", "aliases": ["wallet"] },
+    { "id": "laptop", "name": "Laptop", "aliases": ["laptop", "computer"] },
+    { "id": "document", "name": "Document", "aliases": ["document", "book", "paper"] },
+    { "id": "drug-packet", "name": "Drug Packet", "aliases": ["drug packet", "packet"] },
+    { "id": "vehicle", "name": "Vehicle", "aliases": ["car", "truck", "bus", "motorcycle", "vehicle"] },
+    { "id": "door", "name": "Door", "aliases": ["door"] },
+    { "id": "window", "name": "Window", "aliases": ["window"] },
+    { "id": "rope", "name": "Rope", "aliases": ["rope"] },
+    { "id": "victim", "name": "Victim", "aliases": ["victim", "human body", "human-body"] },
+    { "id": "human", "name": "Human", "aliases": ["person", "human", "human hand", "human-hand", "human hair", "human-hair"] },
+    { "id": "unknown", "name": "Unknown", "aliases": [] }
+  ]
+}

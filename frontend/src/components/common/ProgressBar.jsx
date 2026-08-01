@@ -1,7 +1,11 @@
 const widthClasses = {
+  0: 'w-0',
+  35: 'w-[35%]',
   42: 'w-[42%]',
+  65: 'w-[65%]',
   68: 'w-[68%]',
   91: 'w-[91%]',
+  100: 'w-full',
 }
 
 export function ProgressBar({ value }) {
