@@ -4,13 +4,14 @@ import { LoadingSpinner } from '../../components/common/LoadingSpinner'
 import { Panel } from '../../components/common/Panel'
 import { getEvidenceGraph } from '../../services/api/intelligence'
 import { EvidenceGraph } from './EvidenceGraph'
+import { isCompletedCase } from '../../constants/caseStatus'
 
 export function IntelligencePanel({ caseId, caseStatus }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
 
   const loadIntelligence = useCallback(async () => {
-    if (!caseId || caseStatus !== 'COMPLETED') return
+    if (!caseId || !isCompletedCase(caseStatus)) return
     setData(null)
     setError(null)
 
@@ -31,13 +32,14 @@ export function IntelligencePanel({ caseId, caseStatus }) {
     loadIntelligence()
   }, [loadIntelligence])
 
-  if (caseStatus !== 'COMPLETED') {
+  if (!isCompletedCase(caseStatus)) {
     return <div className="p-5 text-sm text-muted">Evidence intelligence becomes available after reconstruction is completed.</div>
   }
   if (error) return <div className="p-5"><ErrorState message={error} onRetry={loadIntelligence} /></div>
   if (!data) return <div className="p-5"><LoadingSpinner label="Building evidence intelligence" /></div>
 
   const nodeMap = new Map(data.graph.nodes.map((node) => [node.id, node]))
+  const registeredCount = data.graph.nodes.filter((node) => node.coordinate_source === 'reconstructed_3d').length
 
   return <div className="space-y-5 p-5">
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -45,6 +47,7 @@ export function IntelligencePanel({ caseId, caseStatus }) {
       <Summary label="Relationships" value={data.statistics.relationship_count} />
       <Summary label="Clusters" value={data.statistics.cluster_summary.length} />
       <Summary label="Scene density" value={data.statistics.object_density} />
+      <Summary label="3D registered" value={`${registeredCount} / ${data.graph.nodes.length}`} />
     </div>
 
     <EvidenceGraph graph={{ ...data.graph, relationships: data.relationships }} />

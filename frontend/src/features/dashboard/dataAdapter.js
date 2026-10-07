@@ -1,7 +1,7 @@
 const formatDate = (value) => new Intl.DateTimeFormat('en-US', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(value))
 
 const mapStatusToProgress = (status) => {
-  if (status === 'COMPLETED') return 100
+  if (['COMPLETED', 'COMPLETED_WITH_WARNINGS'].includes(status)) return 100
   if (status === 'RECONSTRUCTING') return 65
   if (status === 'DETECTING') return 35
   return 0
@@ -9,7 +9,7 @@ const mapStatusToProgress = (status) => {
 
 export function createDashboardData(cases, health) {
   const processingCases = cases.filter((caseItem) => ['DETECTING', 'RECONSTRUCTING'].includes(caseItem.status))
-  const reconstructedCases = cases.filter((caseItem) => caseItem.status === 'COMPLETED')
+  const reconstructedCases = cases.filter((caseItem) => ['COMPLETED', 'COMPLETED_WITH_WARNINGS'].includes(caseItem.status))
 
   return {
     header: {

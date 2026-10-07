@@ -4,7 +4,8 @@ from pathlib import Path
 
 from ultralytics import YOLO
 
-from backend.config.settings import BASE_DIRECTORY, PROCESSED_DIRECTORY
+from backend.config.settings import BASE_DIRECTORY, FORENSIC_DETECTION_DEDUPLICATION_IOU, PROCESSED_DIRECTORY, is_low_confidence_detection
+from backend.detection.deduplication import deduplicate_same_image_detections
 
 logger = logging.getLogger("forensic.detector")
 EVIDENCE_MODEL_PATH = BASE_DIRECTORY / "models" / "evidence_yolov8.pt"
@@ -47,12 +48,15 @@ def detect_objects(image_path: str, image_id: str):
         conf = float(box.conf[0])
         coordinates = [round(float(value), 2) for value in box.xyxy[0].tolist()]
 
+        stored_confidence = round(conf, 3)
         detections.append({
             "class": model.names[cls],
-            "confidence": round(conf, 3),
+            "confidence": stored_confidence,
+            "low_confidence": is_low_confidence_detection(stored_confidence),
             "bbox": json.dumps(coordinates),
         })
 
+    detections = deduplicate_same_image_detections(detections, FORENSIC_DETECTION_DEDUPLICATION_IOU)
     return {
         "processed_image": f"/assets/processed/{annotated_filename}",
         "detections": detections

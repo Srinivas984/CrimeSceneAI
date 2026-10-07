@@ -7,6 +7,7 @@ from sqlmodel import Field, Relationship, SQLModel
 
 if TYPE_CHECKING:
     from backend.models.detection import Detection
+    from backend.models.evidence_entity import EvidenceEntity
     from backend.models.image import Image
     from backend.models.reconstruction import Reconstruction
 
@@ -34,6 +35,7 @@ class Case(SQLModel, table=True):
 
     images: list["Image"] = Relationship(back_populates="case", sa_relationship_kwargs={"cascade": "all, delete-orphan"})
     detections: list["Detection"] = Relationship(back_populates="case", sa_relationship_kwargs={"cascade": "all, delete-orphan"})
+    evidence_entities: list["EvidenceEntity"] = Relationship(back_populates="case", sa_relationship_kwargs={"cascade": "all, delete-orphan"})
     reconstruction: Optional["Reconstruction"] = Relationship(back_populates="case", sa_relationship_kwargs={"cascade": "all, delete-orphan", "uselist": False})
 
 

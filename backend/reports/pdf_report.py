@@ -56,7 +56,7 @@ def _section_title(text):
     return Paragraph(escape(text), section_style)
 
 
-def build_case_report_pdf(case_detail, investigation=None):
+def build_case_report_pdf(case_detail):
     if hasattr(case_detail, "case"):
         case = case_detail.case
         images = case_detail.images
@@ -153,27 +153,6 @@ def build_case_report_pdf(case_detail, investigation=None):
     elements.append(_section_title("Detection Table"))
     elements.append(Spacer(1, 0.08 * inch))
     elements.append(_build_table(["Object", "Confidence", "Source Image"], detection_rows, [2.3 * inch, 1.1 * inch, 3.2 * inch]))
-
-    if investigation:
-        elements.append(Spacer(1, 0.22 * inch))
-        elements.append(_section_title("AI Investigator Analysis (AI-Generated, Evidence-Grounded)"))
-        elements.append(Paragraph("This section is AI-generated analysis and is separate from factual evidence records. Each statement cites stored evidence or relationship IDs.", body_style))
-        elements.append(Spacer(1, 0.08 * inch))
-        summary = investigation.get("scene_summary", {})
-        summary_text = summary.get("text", "No AI summary recorded.") if isinstance(summary, dict) else str(summary)
-        elements.append(_build_table(["AI Summary", "Confidence"], [[_cell_text(summary_text), _cell_text(f"{float(investigation.get('confidence', 0)):.1%}")]], [5.3 * inch, 1.3 * inch]))
-        for title, key in [("Observations", "observations"), ("Possible Sequence", "possible_sequence"), ("Alternative Sequence", "alternative_sequence"), ("Evidence Gaps", "evidence_gaps"), ("Recommendations", "recommendations")]:
-            statements = investigation.get(key, [])
-            if not statements:
-                continue
-            elements.append(Spacer(1, 0.12 * inch))
-            elements.append(_section_title(title))
-            rows = []
-            for statement in statements:
-                evidence_ids = ", ".join(statement.get("evidence_ids", [])) or "Relationship evidence only"
-                relationship_ids = ", ".join(statement.get("relationship_ids", [])) or "None"
-                rows.append([_cell_text(statement.get("text", "")), _cell_text(evidence_ids), _cell_text(relationship_ids), _cell_text(f"{float(statement.get('confidence', 0)):.1%}")])
-            elements.append(_build_table(["AI-generated statement", "Evidence IDs", "Relationship IDs", "Confidence"], rows, [2.75 * inch, 1.35 * inch, 1.35 * inch, 0.8 * inch]))
 
     def add_page_number(canvas, doc):
         canvas.saveState()

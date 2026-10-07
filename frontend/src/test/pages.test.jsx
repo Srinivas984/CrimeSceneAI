@@ -8,7 +8,9 @@ import { LandingPage } from '../pages/LandingPage'
 import { ReportsPage } from '../pages/ReportsPage'
 import { UploadPage } from '../pages/UploadPage'
 import { WorkspacePage } from '../pages/WorkspacePage'
-import { PointCloudViewer } from '../features/workspace/PointCloudViewer'
+import { FlythroughControls, PointCloudViewer } from '../features/workspace/PointCloudViewer'
+import { projectFlythroughWaypoints } from '../features/workspace/flythroughProjection'
+import { Vector3 } from 'three'
 import { DashboardLayout } from '../layouts/DashboardLayout'
 import { Navbar } from '../components/layout/Navbar'
 import { getCase, getCases } from '../services/api/cases'
@@ -16,8 +18,10 @@ import { getSystemHealth } from '../services/api/system'
 import { uploadEvidence } from '../services/api/upload'
 import { getDataset, getDatasets, getEvidenceClasses } from '../services/api/datasets'
 import { getEvidenceGraph, getEvidenceRelationships, getEvidenceStatistics, getEvidenceTimeline } from '../services/api/intelligence'
-import { investigateCase } from '../services/api/investigator'
+import { generateEvidenceNarrative, getEvidenceNarrative, investigateCase } from '../services/api/investigator'
 import { getReconstructionIntelligence } from '../services/api/reconstructionIntelligence'
+import { getFlythrough } from '../services/api/flythrough'
+import { getFlythroughVideoSupport, selectWebmMimeType } from '../features/workspace/flythroughVideo'
 
 vi.mock('../services/api/cases', () => ({
   getCases: vi.fn(),
@@ -44,8 +48,9 @@ vi.mock('../services/api/intelligence', () => ({
   getEvidenceTimeline: vi.fn(),
 }))
 
-vi.mock('../services/api/investigator', () => ({ investigateCase: vi.fn() }))
+vi.mock('../services/api/investigator', () => ({ investigateCase: vi.fn(), getEvidenceNarrative: vi.fn(), generateEvidenceNarrative: vi.fn() }))
 vi.mock('../services/api/reconstructionIntelligence', () => ({ getReconstructionIntelligence: vi.fn() }))
+vi.mock('../services/api/flythrough', () => ({ getFlythrough: vi.fn() }))
 
 const testCase = {
   id: 'CASE-1001',
@@ -92,8 +97,11 @@ beforeEach(() => {
   getEvidenceRelationships.mockResolvedValue({ relationships: [] })
   getEvidenceStatistics.mockResolvedValue({ statistics: { node_count: 1, relationship_count: 0, cluster_summary: [{ id: 'cluster-001', node_count: 1, classes: { Knife: 1 } }], object_density: 1, top_evidence_classes: { Knife: 1 }, confidence_histogram: { '90-100%': 1 }, relationship_counts: {} } })
   getEvidenceTimeline.mockResolvedValue({ timeline: [{ type: 'CASE_CREATED', event: 'Case Created', detail: 'Case record created.', timestamp: '2026-01-01T12:00:00Z' }] })
-  investigateCase.mockResolvedValue({ id: 'INVESTIGATION-1', provider: 'deterministic-grounded', confidence: 0.9, supporting_evidence: { evidence_ids: ['NODE-1'], relationship_ids: [] }, scene_summary: { text: 'One structured evidence item is available.', evidence_ids: ['NODE-1'], relationship_ids: [], confidence: 0.9 }, observations: [], possible_sequence: [], alternative_sequence: [], evidence_gaps: [], recommendations: [], timeline: [{ type: 'CASE_CREATED', event: 'Case Created', detail: 'Case record created.', timestamp: '2026-01-01T12:00:00Z' }] })
+  investigateCase.mockResolvedValue({ id: 'INVESTIGATION-1', provider: 'deterministic-grounded', confidence: 0.9, supporting_evidence: { evidence_ids: ['NODE-1'], relationship_ids: [] }, scene_summary: { text: 'One structured evidence item is available.', evidence_ids: ['NODE-1'], relationship_ids: [], confidence: 0.9 }, observations: [], injury_findings: [], possible_sequence: [], alternative_sequence: [], evidence_gaps: [], recommendations: [], timeline: [{ type: 'CASE_CREATED', event: 'Case Created', detail: 'Case record created.', timestamp: '2026-01-01T12:00:00Z' }] })
+  getEvidenceNarrative.mockResolvedValue({ status: 'NOT_GENERATED' })
+  generateEvidenceNarrative.mockResolvedValue({ status: 'COMPLETED', provider: 'openai-api-grounded', model: 'test-model', citation_map: { E1: { id: 'NODE-1-FULL-UUID', display_label: 'Evidence #1 (Knife)' } }, narrative: 'Evidence #1 (Knife) [E1] is available for review at 93% confidence. This narrative summarizes recorded evidence only. It is not a determination of the crime, manner of death, or how the event occurred — that requires a qualified investigator and full case context.' })
   getReconstructionIntelligence.mockResolvedValue({ statistics: { images_processed: 4, registered_images: 4, feature_count: 200, match_count: 30, sparse_points: 80, dense_points: 1200, execution_time_seconds: null, bounding_box: null }, quality_metrics: { registration_rate: 1 }, pipeline: [{ id: 'images', name: 'Images Uploaded', status: 'COMPLETED', description: 'Images persisted.', output_files: ['4 images'], statistics: { images: 4 }, execution_time: 'Not recorded' }, { id: 'point-cloud', name: 'Point Cloud Generation', status: 'COMPLETED', description: 'Point cloud available.', output_files: ['fused.ply'], statistics: { points: 1200 }, execution_time: 'Not recorded' }], views: { images: { available: true, image_count: 4, mode: 'metadata-preview' }, cameras: { available: true, mode: 'metadata-preview', cameras: [{ id: 1, order: 1, name: 'scene.jpg', position: [0, 0, 0] }], capture_path: [1] }, sparse: { available: true, mode: 'metadata-preview', point_count: 80, bounding_box: null, notice: 'Sparse PLY unavailable.' }, dense: { available: false, mode: 'point-cloud', point_count: 0, point_cloud_path: null }, final: { available: false, mode: 'point-cloud', point_count: 0, point_cloud_path: null } } })
+  getFlythrough.mockResolvedValue({ waypoints: [] })
 })
 
 describe('application page smoke tests', () => {
@@ -215,6 +223,29 @@ describe('application page smoke tests', () => {
     expect(await screen.findByText('No dense point cloud is available for this case yet.')).toBeInTheDocument()
   })
 
+  it('does not retain prior case details while a newly selected case is loading', async () => {
+    const denseCase = {
+      ...testCase,
+      id: 'CASE-DENSE',
+      title: 'Completed dense reconstruction',
+      status: 'COMPLETED',
+    }
+    getCases.mockResolvedValue([testCase, denseCase])
+    getCase.mockImplementation((caseId) => {
+      if (caseId === testCase.id) return Promise.resolve(detailResponse)
+      return new Promise(() => {})
+    })
+
+    renderWithRouter(<WorkspacePage />)
+
+    expect(await screen.findByText('No dense point cloud is available for this case yet.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Completed dense reconstruction/ }))
+
+    await waitFor(() => expect(getCase).toHaveBeenCalledWith('CASE-DENSE'))
+    expect(screen.getByText('Loading case details')).toBeInTheDocument()
+    expect(screen.queryByText('No dense point cloud is available for this case yet.')).not.toBeInTheDocument()
+  })
+
   it('loads persisted intelligence for a completed workspace case', async () => {
     getCases.mockResolvedValue([{ ...testCase, status: 'COMPLETED' }])
     getCase.mockResolvedValue({ ...detailResponse, case: { ...testCase, status: 'COMPLETED' } })
@@ -222,7 +253,7 @@ describe('application page smoke tests', () => {
     renderWithRouter(<WorkspacePage />)
 
     await screen.findByText('Warehouse evidence')
-    fireEvent.click(screen.getByRole('button', { name: 'Intelligence' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Intelligence' }))
     expect(await screen.findByText('Evidence statistics')).toBeInTheDocument()
     expect(screen.getAllByText('Knife').length).toBeGreaterThan(0)
     fireEvent.click(screen.getByRole('button', { name: 'Select Knife' }))
@@ -241,11 +272,38 @@ describe('application page smoke tests', () => {
     renderWithRouter(<WorkspacePage />)
 
     await screen.findByText('Warehouse evidence')
-    fireEvent.click(screen.getByRole('button', { name: 'AI Investigator' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'AI Investigator' }))
     fireEvent.click(screen.getByRole('button', { name: 'Generate briefing' }))
     expect(await screen.findByText('One structured evidence item is available.')).toBeInTheDocument()
-    expect(screen.getByText('AI-generated / evidence-grounded')).toBeInTheDocument()
+    expect(screen.getAllByText('Rule-based (template-grounded)').length).toBeGreaterThan(0)
     expect(investigateCase).toHaveBeenCalledWith('CASE-1001')
+  })
+
+  it('renders the separately labelled evidence narrative and opt-in injury findings inside observations', async () => {
+    getCases.mockResolvedValue([{ ...testCase, status: 'COMPLETED' }])
+    getCase.mockResolvedValue({ ...detailResponse, case: { ...testCase, status: 'COMPLETED' } })
+    investigateCase.mockResolvedValue({ id: 'INVESTIGATION-1', provider: 'deterministic-grounded', confidence: 0.9, supporting_evidence: { evidence_ids: ['NODE-1'], relationship_ids: [] }, scene_summary: { text: 'One structured evidence item is available.', evidence_ids: ['NODE-1'], relationship_ids: [], confidence: 0.9 }, observations: [], injury_findings: [{ id: 'INJURY-1', injury_type: 'puncture/stab-pattern', weapon_class_hint: 'consistent with single-edge blade', confidence: 0.58, evidence_ids: ['NODE-1'], relationship_ids: [], detection_id: 'DETECTION-1', description: 'Measured contour observation.', disclaimer: 'This is a geometry-based observation only.' }], possible_sequence: [], alternative_sequence: [], evidence_gaps: [], recommendations: [], timeline: [] })
+
+    renderWithRouter(<WorkspacePage />)
+
+    await screen.findByText('Warehouse evidence')
+    fireEvent.click(await screen.findByRole('button', { name: 'AI Investigator' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Generate briefing' }))
+
+    expect(await screen.findByText('Structured evidence synthesis')).toBeInTheDocument()
+    expect(screen.getAllByText('Rule-based (template-grounded)').length).toBeGreaterThan(0)
+    expect(screen.getByText('Injury & Weapon-Class Findings')).toBeInTheDocument()
+    expect(screen.getByText(/puncture\/stab-pattern — consistent with single-edge blade/)).toBeInTheDocument()
+    expect(screen.getByText(/Evidence #1 \(Knife\) \[E1\]/)).toBeInTheDocument()
+    expect(screen.getByText('Traceability references')).toBeInTheDocument()
+    const languageSelector = screen.getByLabelText('Summary Language')
+    expect(languageSelector).toHaveValue('en')
+    expect(screen.getByRole('option', { name: 'हिन्दी (Hindi)' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'ಕನ್ನಡ (Kannada)' })).toBeInTheDocument()
+    fireEvent.change(languageSelector, { target: { value: 'hi' } })
+    await waitFor(() => expect(getEvidenceNarrative).toHaveBeenLastCalledWith('CASE-1001', 'hi'))
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Summary' }))
+    expect(generateEvidenceNarrative).toHaveBeenLastCalledWith('CASE-1001', { language: 'hi', regenerate: false })
   })
 
   it('renders reconstruction intelligence from the artifact service', async () => {
@@ -255,7 +313,7 @@ describe('application page smoke tests', () => {
     renderWithRouter(<WorkspacePage />)
 
     await screen.findByText('Warehouse evidence')
-    fireEvent.click(screen.getByRole('button', { name: 'Reconstruction Intelligence' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Reconstruction Intelligence' }))
     expect(await screen.findByText('Reconstruction pipeline')).toBeInTheDocument()
     expect(screen.getByText('Images processed')).toBeInTheDocument()
     expect(screen.getByText('Camera positions')).toBeInTheDocument()
@@ -274,5 +332,112 @@ describe('application page smoke tests', () => {
     render(<PointCloudViewer pointCloudPath={null} />)
 
     expect(screen.getByText('No dense point cloud is available for this case yet.')).toBeInTheDocument()
+  })
+
+  it('renders flythrough loading and empty states', () => {
+    const { rerender } = render(<FlythroughControls currentWaypoint={null} error={null} isComplete={false} isLoading isPlaying={false} onPause={vi.fn()} onPlay={vi.fn()} onRestart={vi.fn()} progress={0} waypointIndex={0} waypointTotal={0} />)
+
+    expect(screen.getByText('Loading grounded flythrough path...')).toBeInTheDocument()
+
+    rerender(<FlythroughControls currentWaypoint={null} error={null} isComplete={false} isLoading={false} isPlaying={false} onPause={vi.fn()} onPlay={vi.fn()} onRestart={vi.fn()} progress={0} waypointIndex={0} waypointTotal={0} />)
+    expect(screen.getByText('No grounded evidence waypoints are available for this case.')).toBeInTheDocument()
+  })
+
+  it('renders flythrough API failures without a runtime exception', () => {
+    render(<FlythroughControls currentWaypoint={null} error="Access to the grounded path was denied." isComplete={false} isLoading={false} isPlaying={false} onPause={vi.fn()} onPlay={vi.fn()} onRestart={vi.fn()} progress={0} waypointIndex={0} waypointTotal={0} />)
+
+    expect(screen.getByText('Flythrough unavailable: Access to the grounded path was denied.')).toBeInTheDocument()
+  })
+
+  it('selects VP9 first and falls back to an available WebM recorder codec', () => {
+    class Vp8OnlyRecorder {
+      static isTypeSupported(mimeType) {
+        return mimeType === 'video/webm;codecs=vp8'
+      }
+    }
+
+    expect(selectWebmMimeType(Vp8OnlyRecorder)).toBe('video/webm;codecs=vp8')
+  })
+
+  it('explains unsupported browser video export', () => {
+    const support = getFlythroughVideoSupport({ captureStream: vi.fn() }, undefined)
+
+    expect(support.isSupported).toBe(false)
+    expect(support.message).toContain('MediaRecorder')
+    render(<FlythroughControls currentWaypoint={{ evidence_class: 'Knife', caption: 'Knife detected at image-plane coordinates (32.50, 35.00).' }} error={null} exportState={{ isRecording: false, isSupported: false, message: support.message, progress: 0, status: 'idle' }} isComplete={false} isLoading={false} isPlaying={false} onExport={vi.fn()} onPause={vi.fn()} onPlay={vi.fn()} onRestart={vi.fn()} onStopExport={vi.fn()} progress={0} waypointIndex={0} waypointTotal={1} />)
+
+    expect(screen.getByRole('button', { name: 'Export as Video' })).toBeDisabled()
+    expect(screen.getByText(support.message)).toBeInTheDocument()
+  })
+
+  it('renders video recording, completion, and duplicate-export prevention states', () => {
+    const onExport = vi.fn()
+    const onStopExport = vi.fn()
+    const waypoint = { evidence_class: 'Knife', caption: 'Knife detected at image-plane coordinates (32.50, 35.00).' }
+    const { rerender } = render(<FlythroughControls currentWaypoint={waypoint} error={null} exportState={{ isRecording: false, isSupported: true, message: null, progress: 0, status: 'idle' }} isComplete={false} isLoading={false} isPlaying={false} onExport={onExport} onPause={vi.fn()} onPlay={vi.fn()} onRestart={vi.fn()} onStopExport={onStopExport} progress={0} waypointIndex={0} waypointTotal={1} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export as Video' }))
+    expect(onExport).toHaveBeenCalledOnce()
+
+    rerender(<FlythroughControls currentWaypoint={waypoint} error={null} exportState={{ isRecording: true, isSupported: true, message: null, progress: 48, status: 'recording' }} isComplete={false} isLoading={false} isPlaying onExport={onExport} onPause={vi.fn()} onPlay={vi.fn()} onRestart={vi.fn()} onStopExport={onStopExport} progress={48} waypointIndex={0} waypointTotal={1} />)
+    expect(screen.getByText('Recording WebM · 48%')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Export as Video' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Stop recording' }))
+    expect(onStopExport).toHaveBeenCalledOnce()
+
+    rerender(<FlythroughControls currentWaypoint={waypoint} error={null} exportState={{ isRecording: false, isSupported: true, message: null, progress: 100, status: 'completed' }} isComplete isLoading={false} isPlaying={false} onExport={onExport} onPause={vi.fn()} onPlay={vi.fn()} onRestart={vi.fn()} onStopExport={onStopExport} progress={100} waypointIndex={0} waypointTotal={1} />)
+    expect(screen.getByText('Video download started.')).toBeInTheDocument()
+  })
+
+  it('renders video export errors without a runtime exception', () => {
+    render(<FlythroughControls currentWaypoint={{ evidence_class: 'Knife', caption: 'Knife detected at image-plane coordinates (32.50, 35.00).' }} error={null} exportState={{ isRecording: false, isSupported: true, message: 'Recorder denied access.', progress: 0, status: 'error' }} isComplete={false} isLoading={false} isPlaying={false} onExport={vi.fn()} onPause={vi.fn()} onPlay={vi.fn()} onRestart={vi.fn()} onStopExport={vi.fn()} progress={0} waypointIndex={0} waypointTotal={1} />)
+
+    expect(screen.getByText('Video export failed: Recorder denied access.')).toBeInTheDocument()
+  })
+
+  it('renders grounded flythrough progress and playback controls', () => {
+    const onPlay = vi.fn()
+    const onPause = vi.fn()
+    const onRestart = vi.fn()
+    const { rerender } = render(<FlythroughControls currentWaypoint={{ evidence_class: 'Knife', caption: 'Knife detected at image-plane coordinates (32.50, 35.00).' }} error={null} isComplete={false} isLoading={false} isPlaying={false} onPause={onPause} onPlay={onPlay} onRestart={onRestart} progress={45} waypointIndex={1} waypointTotal={3} />)
+
+    expect(screen.getByText('Waypoint 2 / 3')).toBeInTheDocument()
+    expect(screen.getByText('Knife')).toBeInTheDocument()
+    expect(screen.getByText('Knife detected at image-plane coordinates (32.50, 35.00).')).toBeInTheDocument()
+    expect(screen.getByText('Image-plane fallback')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Flythrough progress' })).toHaveAttribute('value', '45')
+    fireEvent.click(screen.getByRole('button', { name: 'Play flythrough' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+    expect(onPlay).toHaveBeenCalledOnce()
+    expect(onRestart).toHaveBeenCalledOnce()
+
+    rerender(<FlythroughControls currentWaypoint={{ evidence_class: 'Knife', caption: 'Knife detected at image-plane coordinates (32.50, 35.00).' }} error={null} isComplete={false} isLoading={false} isPlaying onPause={onPause} onPlay={onPlay} onRestart={onRestart} progress={50} waypointIndex={1} waypointTotal={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    expect(onPause).toHaveBeenCalledOnce()
+  })
+
+  it('shows a verified 3D registration indicator while retaining flythrough controls', () => {
+    const onPlay = vi.fn()
+    const onRestart = vi.fn()
+    render(<FlythroughControls currentWaypoint={{ evidence_class: 'Knife', caption: 'Knife detected at a feature-supported reconstructed 3D location.', coordinate_source: 'reconstructed_3d', coordinate_confidence: 0.87 }} error={null} isComplete={false} isLoading={false} isPlaying={false} onPause={vi.fn()} onPlay={onPlay} onRestart={onRestart} progress={20} waypointIndex={0} waypointTotal={1} />)
+
+    expect(screen.getByText('3D registered · 87% geometry support')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Play flythrough' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+    expect(onPlay).toHaveBeenCalledOnce()
+    expect(onRestart).toHaveBeenCalledOnce()
+  })
+
+  it('keeps verified 3D waypoints in the centered point-cloud coordinate frame', () => {
+    const [projected] = projectFlythroughWaypoints([{
+      evidence_id: 'NODE-3D',
+      coordinate_source: 'reconstructed_3d',
+      position: { x: 12, y: 23, z: 34 },
+      look_at: { x: 12, y: 23, z: 34 },
+      camera_position: { x: 14, y: 23, z: 34 },
+    }], 20, new Vector3(10, 20, 30))
+
+    expect(projected.lookAt.toArray()).toEqual([2, 3, 4])
+    expect(projected.cameraPosition.toArray()).toEqual([4, 3, 4])
   })
 })

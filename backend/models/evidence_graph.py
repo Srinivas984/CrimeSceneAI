@@ -31,6 +31,8 @@ class EvidenceGraphNode(SQLModel, table=True):
     coordinate_x: float | None = None
     coordinate_y: float | None = None
     coordinate_z: float | None = None
+    coordinate_source: str = Field(default="image_plane_fallback", index=True)
+    coordinate_confidence: float = Field(default=0.0)
     cluster_id: str | None = Field(default=None, index=True)
     metadata_json: str = Field(default="{}")
 

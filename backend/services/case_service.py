@@ -2,9 +2,14 @@ from sqlmodel import Session
 
 from backend.repositories.case_repository import CaseRepository
 from backend.schemas import CaseDetailRead, CaseRead, DetectionRead, ImageRead, ReconstructionRead
+from backend.services.case_validation import CaseValidationService
 
 
 class CaseService:
+
+    @staticmethod
+    def get_case_detections(session: Session, case_id: str, include_low_confidence: bool = False):
+        return CaseRepository.get_detections(session, case_id, include_low_confidence=include_low_confidence)
 
     @staticmethod
     def get_all_cases(session: Session, page: int | None = None, page_size: int = 25, sort: str = "created_at", order: str = "desc"):
@@ -47,6 +52,7 @@ class CaseService:
             images=[ImageRead.model_validate(image) for image in images],
             detections=[CaseService.serialize_detection(detection) for detection in detections],
             reconstruction=CaseService.serialize_reconstruction(reconstruction),
+            validation=CaseValidationService.evaluate(session, case_id),
         )
 
     @staticmethod

@@ -3,22 +3,37 @@ import { Button } from '../../components/common/Button'
 import { ErrorState } from '../../components/common/ErrorState'
 import { LoadingSpinner } from '../../components/common/LoadingSpinner'
 import { Panel } from '../../components/common/Panel'
+import { ProtectedSourceImage } from '../storyboard/ProtectedSourceImage'
 import { getReconstructionIntelligence } from '../../services/api/reconstructionIntelligence'
+import { isCompletedCase } from '../../constants/caseStatus'
+import { getScene } from '../../services/api/scene'
+import { Link } from 'react-router-dom'
 
 const viewLabels = { images: 'Images', cameras: 'Camera positions', sparse: 'Sparse', dense: 'Dense', final: 'Final' }
 const PointCloudViewer = lazy(() => import('../workspace/PointCloudViewer').then((module) => ({ default: module.PointCloudViewer })))
 const SparseCloudViewer = lazy(() => import('./SparseCloudViewer').then((module) => ({ default: module.SparseCloudViewer })))
 
-export function ReconstructionIntelligencePanel({ caseId, caseStatus }) {
+export function ReconstructionIntelligencePanel({ caseDetails, caseId, caseStatus }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [selectedView, setSelectedView] = useState('final')
   const [expandedStage, setExpandedStage] = useState(null)
   const [isPlaying, setIsPlaying] = useState(false)
   const [animationIndex, setAnimationIndex] = useState(0)
+  const [availableViews, setAvailableViews] = useState([])
+  useEffect(() => {
+    const controller = new AbortController()
+    setAvailableViews([])
+    if (caseId && isCompletedCase(caseStatus)) {
+      getScene(caseId, controller.signal).then(scene => {
+        if (!controller.signal.aborted) setAvailableViews(scene.available_views ?? [])
+      }).catch(() => {})
+    }
+    return () => controller.abort()
+  }, [caseId, caseStatus])
 
   const load = useCallback(async () => {
-    if (!caseId || caseStatus !== 'COMPLETED') return
+    if (!caseId || !isCompletedCase(caseStatus)) return
     setData(null)
     setError(null)
     try {
@@ -41,7 +56,7 @@ export function ReconstructionIntelligencePanel({ caseId, caseStatus }) {
     return () => window.clearInterval(interval)
   }, [data, isPlaying])
 
-  if (caseStatus !== 'COMPLETED') return <div className="p-5 text-sm text-muted">Reconstruction Intelligence becomes available after reconstruction is completed.</div>
+  if (!isCompletedCase(caseStatus)) return <div className="p-5 text-sm text-muted">Reconstruction Intelligence becomes available after reconstruction is completed.</div>
   if (error) return <div className="p-5"><ErrorState message={error} onRetry={load} /></div>
   if (!data) return <div className="p-5"><LoadingSpinner label="Inspecting reconstruction artifacts" /></div>
 
@@ -58,10 +73,11 @@ export function ReconstructionIntelligencePanel({ caseId, caseStatus }) {
   const activeStage = data.pipeline[animationIndex]
 
   return <div className="space-y-5 p-5">
+    {availableViews.map(view => <Panel key={view.path} className="p-5"><Link className="text-evidence underline" to={view.path}>{view.label}</Link><p className="mt-2 text-sm text-muted">{view.description}</p></Panel>)}
     <div className="flex flex-col justify-between gap-4 border-b border-line pb-5 lg:flex-row lg:items-center"><div><p className="technical-label text-system">Artifact-derived reconstruction intelligence</p><p className="mt-2 text-sm text-muted">Read-only inspection of existing COLMAP files. Stage timing is marked unavailable where the pipeline did not persist it.</p></div><Button variant="secondary" onClick={exportSummary}>Export summary JSON</Button></div>
     <StatisticsDashboard statistics={data.statistics} quality={data.quality_metrics} />
     <Panel className="p-5"><div className="flex flex-col justify-between gap-4 md:flex-row md:items-center"><div><h2 className="text-base font-semibold text-ink">Pipeline animation</h2><p className="mt-1 text-sm text-muted">Replay the available reconstruction stages in artifact order.</p></div><Button variant="secondary" onClick={replay}>{isPlaying ? 'Playing' : 'Replay pipeline'}</Button></div><div className="mt-5 grid gap-2 md:grid-cols-3 xl:grid-cols-5">{data.pipeline.map((stage, index) => <button key={stage.id} type="button" onClick={() => { setAnimationIndex(index); setIsPlaying(false) }} className={`border p-3 text-left transition-colors ${index === animationIndex ? 'border-system bg-[#202b33]' : 'border-line bg-[#181d21] hover:border-system'}`}><p className="technical-label text-system">{String(index + 1).padStart(2, '0')}</p><p className="mt-2 text-sm font-medium text-ink">{stage.name}</p><p className="mt-2 text-xs text-muted">{index === animationIndex ? 'Active stage' : stage.status}</p></button>)}</div><p className="mt-4 text-sm text-ink">{activeStage.name}: <span className="text-muted">{activeStage.description}</span></p></Panel>
-    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]"><Panel className="overflow-hidden"><div className="flex flex-wrap gap-2 border-b border-line p-4">{Object.entries(viewLabels).map(([view, label]) => <button key={view} type="button" onClick={() => setSelectedView(view)} disabled={!data.views[view].available} className={`border px-3 py-2 text-xs font-medium ${selectedView === view ? 'border-system bg-system text-ink' : 'border-line text-muted hover:border-system hover:text-ink'} disabled:cursor-not-allowed disabled:opacity-40`}>{label}</button>)}</div><StageViewer view={selectedView} data={data} /></Panel><CameraSummary cameras={data.views.cameras.cameras} /></div>
+    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]"><Panel className="overflow-hidden"><div className="flex flex-wrap gap-2 border-b border-line p-4">{Object.entries(viewLabels).map(([view, label]) => <button key={view} type="button" onClick={() => setSelectedView(view)} disabled={!data.views[view].available} className={`border px-3 py-2 text-xs font-medium ${selectedView === view ? 'border-system bg-system text-ink' : 'border-line text-muted hover:border-system hover:text-ink'} disabled:cursor-not-allowed disabled:opacity-40`}>{label}</button>)}</div><StageViewer caseId={caseId} images={caseDetails?.images ?? []} view={selectedView} data={data} /></Panel><CameraSummary cameras={data.views.cameras.cameras} /></div>
     <Panel className="p-5"><h2 className="text-base font-semibold text-ink">Reconstruction pipeline</h2><div className="mt-4 divide-y divide-line">{data.pipeline.map((stage, index) => <PipelineStage key={stage.id} stage={stage} index={index} expanded={expandedStage === stage.id} onToggle={() => setExpandedStage(expandedStage === stage.id ? null : stage.id)} />)}</div></Panel>
   </div>
 }
@@ -71,13 +87,24 @@ function StatisticsDashboard({ statistics, quality }) {
   return <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{metrics.map(([label, value]) => <div key={label} className="border border-line bg-[#181d21] p-4"><p className="technical-label text-muted">{label}</p><p className="mt-3 break-all font-mono text-lg text-ink">{typeof value === 'number' ? value.toLocaleString() : value}</p></div>)}</div>
 }
 
-function StageViewer({ view, data }) {
+function StageViewer({ caseId, images, view, data }) {
   const current = data.views[view]
-  if (current.mode === 'point-cloud' && current.point_cloud_path) return <div className="p-5"><Suspense fallback={<div className="py-8"><LoadingSpinner label="Loading reconstruction point cloud" /></div>}><PointCloudViewer pointCloudPath={current.point_cloud_path} /></Suspense></div>
+  if (current.mode === 'point-cloud' && current.point_cloud_path) return <div className="space-y-5 p-5"><Suspense fallback={<div className="py-8"><LoadingSpinner label="Loading reconstruction point cloud" /></div>}><PointCloudViewer caseId={caseId} pointCloudPath={current.point_cloud_path} /></Suspense><SourcePhotoReference caseId={caseId} images={images} /></div>
   if (view === 'cameras') return <CameraPathPreview cameras={current.cameras} />
   if (view === 'sparse') return <div className="p-5"><p className="mb-4 text-sm text-muted">{current.notice}</p><Suspense fallback={<div className="py-8"><LoadingSpinner label="Loading sparse point cloud" /></div>}><SparseCloudViewer points={current.points} /></Suspense><div className="mt-4 grid gap-3 sm:grid-cols-2"><Metric label="Sparse points" value={current.point_count.toLocaleString()} /><Metric label="Bounding box" value={formatBounds(current.bounding_box)} /></div></div>
-  if (view === 'images') return <MetadataPreview title="Source image stage" detail="Only existing image metadata is shown here; source imagery is not duplicated by this module." metrics={[['Images uploaded', current.image_count], ['Stage mode', 'Metadata preview']]} />
+  if (view === 'images') return <SourcePhotoReference caseId={caseId} images={images} imageCount={current.image_count} />
   return <MetadataPreview title="Reconstruction view unavailable" detail="The selected artifact is not available for this completed case." metrics={[]} />
+}
+
+function SourcePhotoReference({ caseId, images, imageCount }) {
+  if (!images.length) return <MetadataPreview title="Source image stage" detail="Image metadata exists, but no protected source photographs are available in the current case response." metrics={[["Images uploaded", imageCount ?? 0]]} />
+
+  return <section className="border border-line bg-[#13181c] p-5">
+    <div className="flex flex-col justify-between gap-3 border-b border-line pb-4 sm:flex-row sm:items-end"><div><p className="technical-label text-system">Photographic evidence reference</p><h2 className="mt-2 text-lg font-semibold text-ink">Actual captured room and evidence</h2><p className="mt-2 max-w-3xl text-sm leading-6 text-muted">These authenticated source photographs show the room and objects at their original visual detail. They are presented alongside the real point cloud and are not substituted for, or projected as, reconstructed 3D geometry.</p></div><span className="technical-label text-muted">{images.length} source photograph(s)</span></div>
+    <div className="mt-5 grid gap-4 lg:grid-cols-2">
+      {images.map((image, index) => <figure className="overflow-hidden border border-line bg-[#101417]" key={image.id}><ProtectedSourceImage alt={`Source photograph ${index + 1}: ${image.file_name}`} caseId={caseId} className="block aspect-[4/3] w-full bg-[#101417] object-contain" imageId={image.id} /><figcaption className="border-t border-line bg-[#181d21] px-4 py-3"><p className="technical-label text-system">Source photograph {String(index + 1).padStart(2, '0')}</p><p className="mt-1 truncate text-sm text-ink" title={image.file_name}>{image.file_name}</p></figcaption></figure>)}
+    </div>
+  </section>
 }
 
 function MetadataPreview({ title, detail, metrics }) {

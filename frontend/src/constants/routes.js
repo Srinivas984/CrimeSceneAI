@@ -6,6 +6,7 @@ export const ROUTES = {
   analytics: '/analytics',
   datasets: '/datasets',
   cases: '/cases',
+  storyboard: '/cases/:caseId/storyboard',
   workspace: '/workspace/:caseId?',
   workspaceHome: '/workspace',
   reports: '/reports',

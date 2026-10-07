@@ -29,7 +29,13 @@ def processed_image(filename: str, _user: User = read_access):
 
 @router.get("/point-clouds/{case_id}/fused.ply")
 def point_cloud(case_id: str, _user: User = read_access):
-    return FileResponse(_safe_file(POINT_CLOUD_DIRECTORY, f"{case_id}/fused.ply"), media_type="application/octet-stream")
+    try:
+        path = _safe_file(POINT_CLOUD_DIRECTORY, f"{case_id}/fused.ply")
+    except HTTPException:
+        # Imported cases retain their original cloud in the case's dense directory.
+        # Resolve only this fixed, protected location; never trust a database URL.
+        path = _safe_file(RAW_DIRECTORY, f"{case_id}/dense/fused.ply")
+    return FileResponse(path, media_type="application/octet-stream")
 
 
 @router.get("/cases/{case_id}/images/{image_id}/raw")

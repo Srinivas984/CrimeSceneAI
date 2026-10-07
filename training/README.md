@@ -2,6 +2,12 @@
 
 This directory contains training commands only. It does not download a dataset or start training automatically.
 
+## Implemented forensic model context
+
+The production detector is `models/evidence_yolov8.pt`: a YOLOv8n model initialized from COCO-pretrained YOLOv8n weights and fine-tuned on the custom Roboflow crime-scene dataset imported through the Dataset Manager. COCO is the transfer-learning initialization, not the forensic training dataset.
+
+The original dataset export contains 4,463 images. The leakage-safe cleaned dataset used for final training/evaluation contains 3,921 images and 13 forensic classes. Use `training/clean_dataset/data.yaml` or the `--clean` training option for that cleaned dataset.
+
 For laptop-specific configuration, CUDA checks, resuming runs, outputs, and
 benchmark comparison, read [TRAINING_GUIDE.md](TRAINING_GUIDE.md).
 
@@ -28,6 +34,12 @@ After validating your `data.yaml`, run:
 python training/train.py --data training/datasets/forensic-evidence/data.yaml
 ```
 
+To train against the generated leakage-safe dataset without supplying a data path:
+
+```bash
+python training/train.py --clean
+```
+
 The command writes Ultralytics outputs to `training/runs/`.
 
 ## Evaluate and export
@@ -40,8 +52,8 @@ python training/export.py --weights training/runs/forensic-evidence/weights/best
 ## Baseline benchmark
 
 Before training, run an inference-only baseline against 1–50 local images. It
-uses the existing `yolov8n.pt` fallback model and does not write weights or
-modify the dataset:
+uses the generic COCO-pretrained `yolov8n.pt` fallback model and does not write
+weights or modify the dataset:
 
 ```bash
 python training/benchmark.py --dataset training/datasets/forensic-evidence --sample-size 20
@@ -67,4 +79,4 @@ Copy the validated `best.pt` to:
 models/evidence_yolov8.pt
 ```
 
-Restart the FastAPI server. The detector prefers this forensic model and otherwise logs a warning before falling back to `yolov8n.pt`.
+Restart the FastAPI server. The detector prefers this forensic model and otherwise logs a warning before falling back to generic `yolov8n.pt` with its COCO class ontology.

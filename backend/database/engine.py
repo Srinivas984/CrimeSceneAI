@@ -10,6 +10,7 @@ from backend.config.settings import DATABASE_DIRECTORY
 from backend.models.case import Case
 from backend.models.image import Image
 from backend.models.detection import Detection
+from backend.models.evidence_entity import EvidenceEntity
 from backend.models.reconstruction import Reconstruction
 from backend.models.dataset import Dataset
 from backend.models.evidence_graph import EvidenceGraph, EvidenceGraphNode, EvidenceGraphRelationship
@@ -17,6 +18,8 @@ from backend.models.investigation import Investigation
 from backend.models.user import User
 from backend.models.job import ProcessingJob, JobStage, JobLog
 from backend.models.evaluation import CaseEvaluation
+from backend.models.injury_analysis import InjuryAnalysis
+from backend.models.evidence_narrative import EvidenceNarrative
 
 # Create the database directory if it doesn't exist
 DB_DIRECTORY = DATABASE_DIRECTORY

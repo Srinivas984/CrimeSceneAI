@@ -7,6 +7,7 @@
     { "id": "broken-glass", "name": "Broken Glass", "aliases": ["broken glass", "glass"] },
     { "id": "footprint", "name": "Footprint", "aliases": ["footprint", "shoe", "shoe print", "shoe-print"] },
     { "id": "fingerprint-marker", "name": "Fingerprint Marker", "aliases": ["fingerprint marker", "fingerprint", "finger print", "finger-print"] },
+    { "id": "hammer", "name": "Hammer", "aliases": ["hammer"] },
     { "id": "mobile-phone", "name": "Mobile Phone", "aliases": ["cell phone", "mobile phone", "phone"] },
     { "id": "wallet", "name": "Wallet", "aliases": ["wallet"] },
     { "id": "laptop", "name": "Laptop", "aliases": ["laptop", "computer"] },

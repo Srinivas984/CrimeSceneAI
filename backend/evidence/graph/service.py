@@ -4,9 +4,11 @@ from uuid import NAMESPACE_URL, uuid5
 from sqlmodel import Session
 
 from backend.evidence.graph.engine import build_evidence_graph
+from backend.evidence.graph.engine import EVIDENCE_GRAPH_BUILD_VERSION
 from backend.models.evidence_graph import EvidenceGraph
 from backend.repositories.case_repository import CaseRepository
 from backend.repositories.evidence_graph_repository import EvidenceGraphRepository
+from backend.services.case_validation import is_completed_case
 
 
 class EvidenceGraphService:
@@ -15,11 +17,11 @@ class EvidenceGraphService:
         case = CaseRepository.get_case_by_id(session, case_id)
         if case is None:
             return None
-        if case.status != "COMPLETED":
+        if not is_completed_case(case):
             raise ValueError("Evidence intelligence is available after reconstruction is completed")
 
         graph = EvidenceGraphRepository.get_graph(session, case_id)
-        if graph is None:
+        if graph is None or EvidenceGraphRepository.graph_contains_unconfirmed_detection(session, graph.id) or EvidenceGraphService._is_outdated(graph):
             graph = EvidenceGraphService.rebuild(session, case_id)
         return EvidenceGraphService.serialize_graph(session, graph)
 
@@ -28,7 +30,7 @@ class EvidenceGraphService:
         case = CaseRepository.get_case_by_id(session, case_id)
         if case is None:
             raise ValueError("Case not found")
-        if case.status != "COMPLETED":
+        if not is_completed_case(case):
             raise ValueError("Evidence intelligence is available after reconstruction is completed")
 
         images = CaseRepository.get_images(session, case_id)
@@ -78,9 +80,19 @@ class EvidenceGraphService:
         case = CaseRepository.get_case_by_id(session, case_id)
         if case is None:
             return None
-        if case.status != "COMPLETED":
+        if not is_completed_case(case):
             raise ValueError("Evidence intelligence is available after reconstruction is completed")
-        return EvidenceGraphRepository.get_graph(session, case_id) or EvidenceGraphService.rebuild(session, case_id)
+        graph = EvidenceGraphRepository.get_graph(session, case_id)
+        if graph is None or EvidenceGraphRepository.graph_contains_unconfirmed_detection(session, graph.id) or EvidenceGraphService._is_outdated(graph):
+            return EvidenceGraphService.rebuild(session, case_id)
+        return graph
+
+    @staticmethod
+    def _is_outdated(graph: EvidenceGraph) -> bool:
+        try:
+            return json.loads(graph.statistics or "{}").get("build_version") != EVIDENCE_GRAPH_BUILD_VERSION
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return True
 
     @staticmethod
     def _serialize_relationship(relationship) -> dict[str, object]:
@@ -97,6 +109,7 @@ class EvidenceGraphService:
             "updated_at": graph.updated_at,
             "nodes": [{
                 "id": node.id,
+                "detection_id": node.detection_id,
                 "evidence_class": node.evidence_class,
                 "original_detector_class": node.original_detector_class,
                 "confidence": node.confidence,
@@ -104,6 +117,8 @@ class EvidenceGraphService:
                 "source_image": node.source_image,
                 "source_image_id": node.source_image_id,
                 "coordinates": {"x": node.coordinate_x, "y": node.coordinate_y, "z": node.coordinate_z} if node.coordinate_x is not None else None,
+                "coordinate_source": node.coordinate_source,
+                "coordinate_confidence": node.coordinate_confidence,
                 "cluster_id": node.cluster_id,
                 "metadata": json.loads(node.metadata_json),
             } for node in nodes],

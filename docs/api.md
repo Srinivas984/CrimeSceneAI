@@ -10,12 +10,12 @@ All JSON responses use standard FastAPI serialization. Timestamps are ISO 8601 s
 | --- | --- | --- |
 | `GET` | `/` | API identity response. |
 | `GET` | `/health` | Service health check. |
-| `POST` | `/api/upload` | Validate, persist, and process evidence images. |
+| `POST` | `/api/upload` | Validate and persist evidence images, then queue processing. |
 | `GET` | `/api/cases` | List case summaries. |
 | `GET` | `/api/cases/{case_id}` | Fetch one case with images, detections, and reconstruction. |
 | `GET` | `/api/cases/{case_id}/report` | Download a PDF report. |
-| `GET` | `/assets/processed/{filename}` | Serve a public processed evidence image. |
-| `GET` | `/assets/point-clouds/{case_id}/fused.ply` | Serve a public dense point cloud. |
+| `GET` | `/api/assets/processed/{filename}` | Serve an authenticated processed evidence image. |
+| `GET` | `/api/assets/point-clouds/{case_id}/fused.ply` | Serve an authenticated dense point cloud. |
 
 ## `GET /`
 
@@ -51,7 +51,7 @@ curl http://localhost:8000/health
 
 ## `POST /api/upload`
 
-**Purpose:** upload one or more forensic evidence images. Each file is validated, saved using a generated storage name, processed by detection, and persisted with its case metadata.
+**Purpose:** upload one or more forensic evidence images. Each file is validated, saved using a generated storage name, and persisted with its case metadata. A durable processing job then runs detection, reconstruction when eligible, evidence intelligence, investigation, and report preparation.
 
 **Request:** `multipart/form-data` with one or more `files` fields.
 
@@ -65,7 +65,7 @@ curl -X POST http://localhost:8000/api/upload \
 
 ```json
 {
-  "message": "Upload completed successfully",
+  "message": "Evidence accepted and processing queued",
   "case_id": "9f82a5c5-0000-0000-0000-000000000000",
   "images_uploaded": 2,
   "detections": [
@@ -175,16 +175,16 @@ curl -OJ http://localhost:8000/api/cases/case-id/report
 | `404` | No case exists for `case_id`. |
 | `500` | Report generation failed. |
 
-## Public asset routes
+## Authenticated asset routes
 
-The backend serves generated assets only from these public namespaces:
+The backend serves generated assets through authenticated API routes:
 
 | Route | Content | Status codes |
 | --- | --- | --- |
-| `/assets/processed/{filename}` | Annotated YOLO output image. | `200`, `404` |
-| `/assets/point-clouds/{case_id}/fused.ply` | Dense fused PLY point cloud. | `200`, `404` |
+| `/api/assets/processed/{filename}` | Annotated YOLO output image. | `200`, `401`, `403`, `404` |
+| `/api/assets/point-clouds/{case_id}/fused.ply` | Dense fused PLY point cloud. | `200`, `401`, `403`, `404` |
 
-Raw uploads, database files, and internal reconstruction paths are not public routes.
+Raw uploads, database files, and internal reconstruction paths are never public routes. Raw evidence images are available only through the authenticated case/image asset route.
 
 See [architecture documentation](architecture.md) for request processing details.
 

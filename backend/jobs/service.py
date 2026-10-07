@@ -28,7 +28,7 @@ def set_stage(session: Session, job: ProcessingJob, name: str, status: str, perc
     if stage:
         stage.status, stage.percentage, stage.error = status, percentage, error
         if status == "RUNNING": stage.started_at = stage.started_at or now
-        if status in {"COMPLETED", "FAILED", "CANCELLED"}:
+        if status in {"COMPLETED", "FAILED", "CANCELLED", "SKIPPED"}:
             stage.completed_at = now
             if stage.started_at: stage.duration_seconds = (now - stage.started_at).total_seconds()
         session.add(stage)

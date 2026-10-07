@@ -29,6 +29,7 @@ def test_valid_image_upload_creates_case_image_and_detection(client, valid_image
     case_response = client.get(f"/api/cases/{payload['case_id']}")
     assert case_response.status_code == 200
     assert case_response.json()["case"]["status"] == "COMPLETED"
+    assert case_response.json()["validation"]["status"] == "VALIDATED"
     assert len(case_response.json()["images"]) == 1
     assert len(case_response.json()["detections"]) == 1
     assert case_response.json()["detections"][0]["object_name"] == "Unknown"

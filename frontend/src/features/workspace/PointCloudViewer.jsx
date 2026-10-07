@@ -1,199 +1,74 @@
-import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber'
+import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls as OrbitControlsImpl } from 'three/examples/jsm/controls/OrbitControls'
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader'
-import { BufferAttribute, BufferGeometry } from 'three'
+import { CanvasTexture } from 'three'
 import { Button } from '../../components/common/Button'
 import { LoadingSpinner } from '../../components/common/LoadingSpinner'
-import { getBackendAssetUrl } from '../../services/api/client'
+import { fetchProtectedPointCloud } from '../../services/api/assets'
+import { getFlythrough } from '../../services/api/flythrough'
+import { createFlythroughVideoFilename, downloadWebm, getFlythroughVideoSupport } from './flythroughVideo'
 
-function OrbitControls({ radius, resetSignal }) {
-  const controlsRef = useRef(null)
+const WAYPOINT_DURATION_MS = 3000
+
+function OrbitControls({ radius, resetSignal, controlsRef }) {
   const { camera, gl } = useThree()
-
-  useEffect(() => {
-    const controls = new OrbitControlsImpl(camera, gl.domElement)
-
-    controls.enableDamping = true
-    controls.dampingFactor = 0.08
-    controls.rotateSpeed = 0.6
-    controls.zoomSpeed = 0.8
-    controls.panSpeed = 0.7
-    controlsRef.current = controls
-
-    return () => {
-      controls.dispose()
-      controlsRef.current = null
-    }
-  }, [camera, gl])
-
-  useEffect(() => {
-    const controls = controlsRef.current
-
-    if (!controls) return
-
-    const distance = Math.max(radius * 1.8, 3)
-
-    camera.position.set(distance, distance, distance)
-    camera.near = Math.max(radius / 1000, 0.01)
-    camera.far = Math.max(radius * 100, 100)
-    camera.updateProjectionMatrix()
-    controls.target.set(0, 0, 0)
-    controls.update()
-  }, [camera, radius, resetSignal])
-
-  useFrame(() => {
-    controlsRef.current?.update()
-  })
-
+  useEffect(() => { const controls = new OrbitControlsImpl(camera, gl.domElement); controls.enableDamping = true; controls.dampingFactor = 0.08; controlsRef.current = controls; return () => { controls.dispose(); controlsRef.current = null } }, [camera, gl, controlsRef])
+  useEffect(() => { const controls = controlsRef.current; if (!controls) return; const distance = Math.max(radius * 1.8, 3); camera.position.set(distance, distance, distance); camera.near = Math.max(radius / 1000, 0.01); camera.far = Math.max(radius * 100, 100); camera.updateProjectionMatrix(); controls.target.set(0, 0, 0); controls.update() }, [camera, controlsRef, radius, resetSignal])
+  useFrame(() => controlsRef.current?.update())
   return null
 }
 
-const MAX_RENDERED_POINTS = 250_000
-
-function createRenderableGeometry(geometry) {
-  const position = geometry.getAttribute('position')
-  const color = geometry.getAttribute('color')
-  const sourceCount = position?.count ?? 0
-  const step = Math.max(1, Math.ceil(sourceCount / MAX_RENDERED_POINTS))
-  const count = Math.ceil(sourceCount / step)
-  const clone = geometry.clone()
-  if (step === 1) return { geometry: clone, sourceCount, renderedCount: sourceCount }
-
-  const sampled = new Float32Array(count * 3)
-  const sampledColors = color ? new Float32Array(count * color.itemSize) : null
-  for (let source = 0, target = 0; source < sourceCount; source += step, target += 1) {
-    sampled[target * 3] = position.getX(source); sampled[target * 3 + 1] = position.getY(source); sampled[target * 3 + 2] = position.getZ(source)
-    if (sampledColors) for (let channel = 0; channel < color.itemSize; channel += 1) sampledColors[target * color.itemSize + channel] = color.getComponent(source, channel)
-  }
-  clone.dispose()
-  const reduced = new BufferGeometry()
-  reduced.setAttribute('position', new BufferAttribute(sampled, 3))
-  if (sampledColors) reduced.setAttribute('color', new BufferAttribute(sampledColors, color.itemSize))
-  return { geometry: reduced, sourceCount, renderedCount: count }
+function CaptionSprite({ waypoint }) {
+  const texture = useMemo(() => {
+    if (!waypoint || typeof document === 'undefined') return null
+    const canvas = document.createElement('canvas'); canvas.width = 1024; canvas.height = 220; const context = canvas.getContext('2d'); if (!context) return null
+    context.fillStyle = 'rgba(5, 10, 13, 0.88)'; context.fillRect(0, 0, canvas.width, canvas.height); context.strokeStyle = '#35618c'; context.lineWidth = 4; context.strokeRect(2, 2, canvas.width - 4, canvas.height - 4)
+    context.fillStyle = '#8fb6cf'; context.font = 'bold 34px monospace'; context.fillText(`WAYPOINT ${waypoint.index + 1} / ${waypoint.total}`, 34, 50); context.fillStyle = '#f5f5f5'; context.font = 'bold 42px sans-serif'; context.fillText(waypoint.evidence_class ?? 'Evidence', 34, 110); context.fillStyle = '#d4d4d4'; context.font = '27px sans-serif'; context.fillText(String(waypoint.caption ?? '').slice(0, 86), 34, 164); context.fillStyle = waypoint.coordinate_source === 'reconstructed_3d' ? '#83a98a' : '#d59537'; context.font = 'bold 24px monospace'; context.fillText(waypoint.coordinate_source === 'reconstructed_3d' ? '3D REGISTERED' : 'IMAGE-PLANE FALLBACK', 34, 204)
+    return new CanvasTexture(canvas)
+  }, [waypoint])
+  useEffect(() => () => texture?.dispose(), [texture])
+  return texture ? <sprite position={[0, 1.8, 0]} scale={[4.8, 1.03, 1]} renderOrder={20}><spriteMaterial map={texture} depthTest={false} /></sprite> : null
 }
 
-function PointCloudScene({ onPointCount, pointCloudUrl, resetSignal }) {
-  const geometry = useLoader(PLYLoader, pointCloudUrl)
-
-  const { centeredGeometry, radius, hasVertexColors, pointCount, renderedCount } = useMemo(() => {
-    const { geometry: clone, sourceCount, renderedCount: nextRenderedCount } = createRenderableGeometry(geometry)
-    clone.computeBoundingBox()
-    clone.computeBoundingSphere()
-
-    clone.center()
-    clone.computeBoundingSphere()
-
-    return {
-      centeredGeometry: clone,
-      radius: Math.max(clone.boundingSphere?.radius ?? 1, 1),
-      hasVertexColors: clone.hasAttribute('color'),
-      pointCount: sourceCount,
-      renderedCount: nextRenderedCount,
-    }
-  }, [geometry])
-
+function PointCloudScene({ geometry, onPointCount, resetSignal, currentWaypoint, onCanvasReady, controlsRef }) {
+  const { gl } = useThree()
+  const { centeredGeometry, radius, hasVertexColors, pointCount } = useMemo(() => { const clone = geometry.clone(); clone.computeBoundingBox(); clone.computeBoundingSphere(); clone.center(); clone.computeBoundingSphere(); return { centeredGeometry: clone, radius: Math.max(clone.boundingSphere?.radius ?? 1, 1), hasVertexColors: clone.hasAttribute('color'), pointCount: clone.getAttribute('position')?.count ?? 0 } }, [geometry])
+  useEffect(() => { onPointCount(pointCount); onCanvasReady(gl.domElement) }, [gl, onCanvasReady, onPointCount, pointCount])
   useEffect(() => () => centeredGeometry.dispose(), [centeredGeometry])
-
-  useEffect(() => {
-    onPointCount({ pointCount, renderedCount })
-  }, [onPointCount, pointCount, renderedCount])
-
-  return <>
-    <ambientLight intensity={1.1} />
-    <pointLight position={[8, 8, 8]} intensity={1.2} />
-    <gridHelper args={[radius * 4, 24, '#3a4954', '#20272d']} />
-    <axesHelper args={[radius * 1.5]} />
-    <OrbitControls radius={radius} resetSignal={resetSignal} />
-    <points geometry={centeredGeometry} frustumCulled>
-      <pointsMaterial color="#8fb6cf" size={Math.max(radius / 120, 0.015)} sizeAttenuation vertexColors={hasVertexColors} />
-    </points>
-  </>
+  return <><ambientLight intensity={1.1} /><pointLight position={[8, 8, 8]} intensity={1.2} /><gridHelper args={[radius * 4, 24, '#3a4954', '#20272d']} /><axesHelper args={[radius * 1.5]} /><OrbitControls radius={radius} resetSignal={resetSignal} controlsRef={controlsRef} /><points geometry={centeredGeometry} frustumCulled><pointsMaterial color="#8fb6cf" size={Math.max(radius / 120, 0.015)} sizeAttenuation vertexColors={hasVertexColors} /></points><CaptionSprite waypoint={currentWaypoint} /></>
 }
 
-function ViewerShell({ label, actions, children }) {
-  return <div className="flex h-full min-h-[420px] flex-col rounded-sm border border-line bg-[#13181c]">
-    <div className="flex items-center justify-between border-b border-line px-4 py-3">
-      <span className="technical-label text-system">{label}</span>
-      <div className="flex items-center gap-3">
-        {actions}
-        <span className="technical-label text-muted">Three.js</span>
-      </div>
-    </div>
-    <div className="relative min-h-[360px] flex-1">{children}</div>
-  </div>
+function ViewerShell({ label, actions, children }) { return <div className="flex h-full min-h-[420px] flex-col rounded-sm border border-line bg-[#13181c]"><div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3"><span className="technical-label text-system">{label}</span><div className="flex items-center gap-3">{actions}<span className="technical-label text-muted">Three.js</span></div></div><div className="relative min-h-[480px] flex-1">{children}</div></div> }
+function ViewerLoadingState() { return <ViewerShell label="Loading point cloud"><div className="flex h-full items-center justify-center p-6"><LoadingSpinner label="Loading protected PLY point cloud" /></div></ViewerShell> }
+function ViewerErrorState({ message, onRetry }) { return <ViewerShell label="Point cloud unavailable"><div className="flex h-full items-center justify-center p-6"><div className="max-w-md text-center"><p className="text-sm leading-6 text-ink">{message}</p><Button className="mt-4" variant="secondary" onClick={onRetry}>Retry</Button></div></div></ViewerShell> }
+class ViewerErrorBoundary extends Component { constructor(props) { super(props); this.state = { error: null } } static getDerivedStateFromError(error) { return { error } } render() { return this.state.error ? this.props.fallback(this.state.error) : this.props.children } }
+
+export function FlythroughControls({ currentWaypoint, error, exportState = {}, isComplete, isLoading, isPlaying, onExport, onPause, onPlay, onRestart, onStopExport, progress, waypointIndex, waypointTotal }) {
+  if (isLoading) return <div className="p-5 text-sm text-muted">Loading grounded flythrough path...</div>
+  if (error) return <div className="p-5 text-sm text-evidence">Flythrough unavailable: {error}</div>
+  if (!currentWaypoint) return <div className="p-5 text-sm text-muted">No grounded evidence waypoints are available for this case.</div>
+  const provenance = currentWaypoint.coordinate_source === 'reconstructed_3d' ? `3D registered · ${Math.round((currentWaypoint.coordinate_confidence ?? 0) * 100)}% geometry support` : 'Image-plane fallback'
+  return <div className="border border-line bg-[#13181c]/95 p-4 shadow-lg"><div className="flex flex-wrap gap-2"><Button onClick={onPlay} disabled={isPlaying || exportState.isRecording}>Play flythrough</Button><Button variant="secondary" onClick={onPause} disabled={!isPlaying}>Pause</Button><Button variant="secondary" onClick={onRestart}>Restart</Button><Button variant="secondary" onClick={onExport} disabled={!exportState.isSupported || exportState.isRecording}>Export as Video</Button>{exportState.isRecording && <Button variant="secondary" onClick={onStopExport}>Stop recording</Button>}</div>{exportState.message && <p className={`mt-3 text-xs ${exportState.status === 'error' ? 'text-evidence' : 'text-muted'}`}>{exportState.status === 'error' ? `Video export failed: ${exportState.message}` : exportState.message}</p>}{exportState.status === 'recording' && <p className="mt-3 text-xs text-system">Recording WebM · {Math.round(exportState.progress ?? progress)}%</p>}{exportState.status === 'completed' && <p className="mt-3 text-xs text-[#83a98a]">Video download started.</p>}<div className="mt-4 flex justify-between technical-label text-muted"><span>Waypoint {waypointIndex + 1} / {waypointTotal}</span><span>{Math.round(progress)}%</span></div><progress aria-label="Flythrough progress" className="mt-2 h-2 w-full" max="100" value={progress} /><p className="mt-4 text-sm font-semibold text-ink">{currentWaypoint.evidence_class}</p><p className="mt-1 text-sm leading-6 text-ink">{currentWaypoint.caption}</p><p className={`mt-3 technical-label ${currentWaypoint.coordinate_source === 'reconstructed_3d' ? 'text-[#83a98a]' : 'text-evidence'}`}>{provenance}</p>{isComplete && <p className="mt-3 text-xs text-[#83a98a]">Flythrough complete.</p>}</div>
 }
 
-function ViewerLoadingState() {
-  return <ViewerShell label="Loading point cloud"><div className="flex h-full items-center justify-center p-6"><LoadingSpinner label="Loading PLY point cloud" /></div></ViewerShell>
-}
-
-function ViewerErrorState({ message, onRetry }) {
-  return <ViewerShell label="Point cloud unavailable">
-    <div className="flex h-full items-center justify-center p-6">
-      <div className="max-w-md text-center">
-        <p className="text-sm leading-6 text-ink">{message}</p>
-        <Button className="mt-4" variant="secondary" onClick={onRetry}>Retry</Button>
-      </div>
-    </div>
-  </ViewerShell>
-}
-
-class ViewerErrorBoundary extends Component {
-  constructor(props) {
-    super(props)
-
-    this.state = { error: null }
-  }
-
-  static getDerivedStateFromError(error) {
-    return { error }
-  }
-
-  render() {
-    if (this.state.error) {
-      return this.props.fallback(this.state.error)
-    }
-
-    return this.props.children
-  }
-}
-
-export function PointCloudViewer({ pointCloudPath }) {
-  const [pointMetrics, setPointMetrics] = useState({ pointCount: 0, renderedCount: 0 })
-  const [retryKey, setRetryKey] = useState(0)
-  const [resetSignal, setResetSignal] = useState(0)
-
-  const pointCloudUrl = useMemo(() => getBackendAssetUrl(pointCloudPath), [pointCloudPath])
-
-  useEffect(() => {
-    setRetryKey(0)
-    setPointMetrics({ pointCount: 0, renderedCount: 0 })
-  }, [pointCloudPath])
-
-  const handlePointCount = useCallback((metrics) => setPointMetrics(metrics), [])
-
-  if (!pointCloudUrl) {
-    return <ViewerShell label="Point cloud"><div className="flex h-full items-center justify-center p-6 text-sm text-muted">No dense point cloud is available for this case yet.</div></ViewerShell>
-  }
-
-  return <ViewerErrorBoundary
-    key={`${pointCloudUrl}-${retryKey}`}
-    fallback={(error) => <ViewerErrorState message={error?.message ?? 'The point cloud could not be loaded from the backend.'} onRetry={() => setRetryKey((current) => current + 1)} />}
-  >
-    <Suspense fallback={<ViewerLoadingState />}>
-      <ViewerShell
-        label="Point cloud"
-        actions={<>
-          <span className="technical-label text-muted">{pointMetrics.renderedCount.toLocaleString()} / {pointMetrics.pointCount.toLocaleString()} points</span>
-          <Button className="px-3 py-1.5 text-xs" variant="secondary" onClick={() => setResetSignal((current) => current + 1)}>Reset camera</Button>
-        </>}
-      >
-        <Canvas camera={{ position: [4, 4, 4], fov: 45 }} dpr={[1, 1.5]}>
-          <color attach="background" args={['#13181c']} />
-          <PointCloudScene key={`${pointCloudUrl}-${retryKey}`} onPointCount={handlePointCount} pointCloudUrl={pointCloudUrl} resetSignal={resetSignal} />
-        </Canvas>
-      </ViewerShell>
-    </Suspense>
-  </ViewerErrorBoundary>
+export function PointCloudViewer({ caseId, pointCloudPath }) {
+  const [geometry, setGeometry] = useState(null); const [error, setError] = useState(null); const [retryKey, setRetryKey] = useState(0); const [pointCount, setPointCount] = useState(0); const [resetSignal, setResetSignal] = useState(0); const [waypoints, setWaypoints] = useState([]); const [flyError, setFlyError] = useState(null); const [flyLoading, setFlyLoading] = useState(Boolean(caseId)); const [waypointIndex, setWaypointIndex] = useState(0); const [progress, setProgress] = useState(0); const [isPlaying, setPlaying] = useState(false); const [isComplete, setComplete] = useState(false); const [exportState, setExportState] = useState({ isSupported: false, status: 'idle', progress: 0, message: null })
+  const canvasRef = useRef(null); const controlsRef = useRef(null); const recorderRef = useRef(null); const chunksRef = useRef([]); const animationRef = useRef(null); const startedAtRef = useRef(null); const currentWaypoint = waypoints[waypointIndex] ? { ...waypoints[waypointIndex], index: waypointIndex, total: waypoints.length } : null
+  useEffect(() => { if (!caseId) { setFlyLoading(false); setWaypoints([]); return undefined } let active = true; setFlyLoading(true); setFlyError(null); getFlythrough(caseId).then((data) => { if (active) setWaypoints(data.waypoints ?? []) }).catch((requestError) => { if (active) setFlyError(requestError.response?.data?.detail ?? 'The grounded path could not be loaded.') }).finally(() => { if (active) setFlyLoading(false) }); return () => { active = false } }, [caseId])
+  useEffect(() => { if (!caseId) return undefined; const controller = new AbortController(); setGeometry(null); setError(null); fetchProtectedPointCloud(caseId, controller.signal).then((buffer) => { if (!controller.signal.aborted) setGeometry(new PLYLoader().parse(buffer)) }).catch((loadError) => { if (!controller.signal.aborted) setError(loadError.message ?? 'The protected point cloud could not be loaded.') }); return () => controller.abort() }, [caseId, pointCloudPath, retryKey])
+  const stopPlayback = useCallback((complete = false) => { if (animationRef.current) cancelAnimationFrame(animationRef.current); animationRef.current = null; setPlaying(false); if (complete) setComplete(true) }, [])
+  const finalizeRecording = useCallback(() => { const recorder = recorderRef.current; if (recorder?.state === 'recording') recorder.stop(); if (controlsRef.current) controlsRef.current.enabled = true }, [])
+  const advance = useCallback((timestamp) => { if (!startedAtRef.current) startedAtRef.current = timestamp; const elapsed = timestamp - startedAtRef.current; const total = Math.max(waypoints.length * WAYPOINT_DURATION_MS, 1); const index = Math.min(Math.floor(elapsed / WAYPOINT_DURATION_MS), Math.max(waypoints.length - 1, 0)); setWaypointIndex(index); setProgress(Math.min(100, elapsed / total * 100)); if (elapsed >= total) { setProgress(100); stopPlayback(true); finalizeRecording(); return } animationRef.current = requestAnimationFrame(advance) }, [finalizeRecording, stopPlayback, waypoints.length])
+  const play = useCallback(() => { if (!waypoints.length) return; setComplete(false); setPlaying(true); startedAtRef.current = performance.now() - waypointIndex * WAYPOINT_DURATION_MS; if (animationRef.current) cancelAnimationFrame(animationRef.current); animationRef.current = requestAnimationFrame(advance) }, [advance, waypointIndex, waypoints.length])
+  const restart = useCallback(() => { stopPlayback(false); setWaypointIndex(0); setProgress(0); setComplete(false) }, [stopPlayback])
+  const stopExport = useCallback(() => { stopPlayback(false); finalizeRecording(); setExportState((state) => ({ ...state, isRecording: false, status: 'idle', message: 'Recording stopped.' })) }, [finalizeRecording, stopPlayback])
+  const startExport = useCallback(() => { if (recorderRef.current?.state === 'recording' || !canvasRef.current) return; const support = getFlythroughVideoSupport(canvasRef.current); if (!support.isSupported) { setExportState({ ...support, isRecording: false, status: 'error', progress: 0 }); return } try { chunksRef.current = []; const recorder = new MediaRecorder(canvasRef.current.captureStream(30), { mimeType: support.mimeType }); recorderRef.current = recorder; recorder.ondataavailable = (event) => { if (event.data.size) chunksRef.current.push(event.data) }; recorder.onstop = () => { const blob = new Blob(chunksRef.current, { type: support.mimeType }); if (blob.size) { downloadWebm(blob, createFlythroughVideoFilename(caseId)); setExportState({ ...support, isRecording: false, status: 'completed', progress: 100, message: null }) } else setExportState({ ...support, isRecording: false, status: 'error', progress: 0, message: 'The recorder produced no video data.' }); recorderRef.current = null; if (controlsRef.current) controlsRef.current.enabled = true }; recorder.start(500); if (controlsRef.current) controlsRef.current.enabled = false; restart(); setExportState({ ...support, isRecording: true, status: 'recording', progress: 0, message: null }); window.setTimeout(play, 0) } catch (recordError) { setExportState({ isSupported: true, isRecording: false, status: 'error', progress: 0, message: recordError.message ?? 'MediaRecorder could not start.' }) } }, [caseId, play, restart])
+  useEffect(() => () => { stopPlayback(false); finalizeRecording(); geometry?.dispose() }, [finalizeRecording, geometry, stopPlayback])
+  useEffect(() => { if (exportState.isRecording) setExportState((state) => ({ ...state, progress })) }, [exportState.isRecording, progress])
+  const onCanvasReady = useCallback((canvas) => { canvasRef.current = canvas; setExportState((state) => state.status === 'recording' ? state : { ...getFlythroughVideoSupport(canvas), status: state.status, progress: state.progress }) }, [])
+  if (!pointCloudPath || !caseId) return <ViewerShell label="Point cloud"><div className="flex h-full items-center justify-center p-6 text-sm text-muted">No dense point cloud is available for this case yet.</div></ViewerShell>
+  if (error) return <ViewerErrorState message={error} onRetry={() => setRetryKey((key) => key + 1)} />
+  if (!geometry) return <ViewerLoadingState />
+  return <ViewerErrorBoundary fallback={(caught) => <ViewerErrorState message={caught?.message ?? 'The point cloud could not be rendered.'} onRetry={() => setRetryKey((key) => key + 1)} />}><ViewerShell label="Point cloud" actions={<><span className="technical-label text-muted">{pointCount.toLocaleString()} points</span><Button className="px-3 py-1.5 text-xs" variant="secondary" onClick={() => setResetSignal((signal) => signal + 1)}>Reset camera</Button></>}><Canvas camera={{ position: [4, 4, 4], fov: 45 }} dpr={[1, 1.5]}><color attach="background" args={['#13181c']} /><PointCloudScene geometry={geometry} onPointCount={setPointCount} resetSignal={resetSignal} currentWaypoint={currentWaypoint} onCanvasReady={onCanvasReady} controlsRef={controlsRef} /></Canvas><div className="absolute bottom-4 left-4 right-4 max-w-xl"><FlythroughControls currentWaypoint={currentWaypoint} error={flyError} exportState={exportState} isComplete={isComplete} isLoading={flyLoading} isPlaying={isPlaying} onExport={startExport} onPause={() => stopPlayback(false)} onPlay={play} onRestart={restart} onStopExport={stopExport} progress={progress} waypointIndex={waypointIndex} waypointTotal={waypoints.length} /></div></ViewerShell></ViewerErrorBoundary>
 }

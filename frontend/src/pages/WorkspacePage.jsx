@@ -8,7 +8,7 @@ import { downloadCaseReport, getCase, getCases } from '../services/api/cases'
 import { IntelligencePanel } from '../features/intelligence/IntelligencePanel'
 import { InvestigatorPanel } from '../features/investigator/InvestigatorPanel'
 import { ReconstructionIntelligencePanel } from '../features/reconstruction/ReconstructionIntelligencePanel'
-import { WorkspaceEmptyState, WorkspaceErrorState, WorkspaceSectionHeader } from '../features/workspace/WorkspacePrimitives'
+import { ROUTES } from '../constants/routes'
 
 const PointCloudViewer = lazy(() => import('../features/workspace/PointCloudViewer').then((module) => ({ default: module.PointCloudViewer })))
 
@@ -35,6 +35,27 @@ const formatDateTime = (value) => {
 
 const formatConfidence = (value) => `${(value * 100).toFixed(1)}%`
 
+function WorkspaceSectionHeader({ title, label }) {
+  return <div className="flex items-center justify-between border-b border-line pb-4">
+    <h2 className="text-base font-semibold text-ink">{title}</h2>
+    <span className="technical-label text-muted">{label}</span>
+  </div>
+}
+
+function WorkspaceErrorState({ message, onRetry }) {
+  return <div className="rounded-sm border border-evidence bg-panel p-5 text-sm text-ink">
+    <p className="technical-label text-evidence">Workspace unavailable</p>
+    <p className="mt-2 leading-6">{message}</p>
+    <Button className="mt-4" variant="secondary" onClick={onRetry}>Retry</Button>
+  </div>
+}
+
+function WorkspaceEmptyState({ message }) {
+  return <div className="rounded-sm border border-line bg-panel p-5 text-sm text-muted">
+    {message}
+  </div>
+}
+
 export function WorkspacePage() {
   const { caseId: routeCaseId } = useParams()
   const navigate = useNavigate()
@@ -47,7 +68,7 @@ export function WorkspacePage() {
   const [detailError, setDetailError] = useState(null)
   const [reportLoading, setReportLoading] = useState(false)
   const [reportError, setReportError] = useState(null)
-  const [activeTab, setActiveTab] = useState('workspace')
+  const [activeSection, setActiveSection] = useState('overview')
 
   const selectedCaseSummary = useMemo(() => cases.find((caseItem) => caseItem.id === selectedCaseId) ?? null, [cases, selectedCaseId])
 
@@ -94,6 +115,7 @@ export function WorkspacePage() {
     if (!selectedCaseId) return undefined
 
     let ignore = false
+    setSelectedCaseDetails(null)
 
     const loadCase = async () => {
       setDetailLoading(true)
@@ -206,8 +228,6 @@ export function WorkspacePage() {
       </div>
     </header>
 
-    <div className="mt-6 flex flex-wrap gap-2 border-b border-line"><button type="button" onClick={() => setActiveTab('workspace')} className={`border-b px-4 py-3 text-sm font-medium ${activeTab === 'workspace' ? 'border-system text-ink' : 'border-transparent text-muted hover:text-ink'}`}>Workspace</button><button type="button" onClick={() => setActiveTab('intelligence')} className={`border-b px-4 py-3 text-sm font-medium ${activeTab === 'intelligence' ? 'border-system text-ink' : 'border-transparent text-muted hover:text-ink'}`}>Intelligence</button><button type="button" onClick={() => setActiveTab('investigator')} className={`border-b px-4 py-3 text-sm font-medium ${activeTab === 'investigator' ? 'border-system text-ink' : 'border-transparent text-muted hover:text-ink'}`}>AI Investigator</button><button type="button" onClick={() => setActiveTab('reconstruction')} className={`border-b px-4 py-3 text-sm font-medium ${activeTab === 'reconstruction' ? 'border-system text-ink' : 'border-transparent text-muted hover:text-ink'}`}>Reconstruction Intelligence</button></div>
-
     <section className="mt-7 grid gap-5 xl:grid-cols-[360px_minmax(0,1fr)]">
       <Panel className="overflow-hidden">
         <WorkspaceSectionHeader title="Cases" label={casesLoading ? 'Loading' : `${cases.length} records`} />
@@ -235,9 +255,14 @@ export function WorkspacePage() {
       </Panel>
 
       <Panel className="p-5">
-        {activeTab === 'workspace' ? <><WorkspaceSectionHeader title="Case details" label={selectedCaseSummary?.id ?? 'Select a case'} />
+        <WorkspaceSectionHeader title="Case details" label={selectedCaseSummary?.id ?? 'Select a case'} />
 
-        {detailLoading ? <div className="py-8"><LoadingSpinner label="Loading case details" /></div> : detailError ? <div className="mt-5"><WorkspaceErrorState message={detailError} onRetry={retryCaseDetails} /></div> : selectedCaseDetails ? <div className="mt-5 space-y-5">
+        {selectedCaseDetails && <nav className="mt-5 flex flex-wrap gap-2 border-b border-line pb-4" aria-label="Workspace sections">
+          {[['overview', 'Case overview'], ['intelligence', 'Intelligence'], ['investigator', 'AI Investigator'], ['reconstruction', 'Reconstruction Intelligence']].map(([id, label]) => <button key={id} type="button" onClick={() => setActiveSection(id)} className={`border px-3 py-2 text-sm ${activeSection === id ? 'border-system bg-[#202b33] text-ink' : 'border-line text-muted hover:border-system hover:text-ink'}`}>{label}</button>)}
+          <button type="button" onClick={() => navigate(ROUTES.storyboard.replace(':caseId', encodeURIComponent(selectedCaseId)))} className="border border-line px-3 py-2 text-sm text-muted hover:border-system hover:text-ink">Evidence Storyboard</button>
+        </nav>}
+
+        {detailLoading ? <div className="py-8"><LoadingSpinner label="Loading case details" /></div> : detailError ? <div className="mt-5"><WorkspaceErrorState message={detailError} onRetry={retryCaseDetails} /></div> : selectedCaseDetails && activeSection === 'intelligence' ? <div className="mt-5 border border-line"><IntelligencePanel caseId={selectedCaseId} caseStatus={selectedCaseDetails.case.status} /></div> : selectedCaseDetails && activeSection === 'investigator' ? <div className="mt-5 border border-line"><InvestigatorPanel caseId={selectedCaseId} caseStatus={selectedCaseDetails.case.status} /></div> : selectedCaseDetails && activeSection === 'reconstruction' ? <div className="mt-5 border border-line"><ReconstructionIntelligencePanel caseDetails={selectedCaseDetails} caseId={selectedCaseId} caseStatus={selectedCaseDetails.case.status} /></div> : selectedCaseDetails ? <div className="mt-5 space-y-5">
           <div className="grid gap-4 xl:grid-cols-4">
             <div>
               <p className="technical-label text-muted">Case ID</p>
@@ -294,7 +319,7 @@ export function WorkspacePage() {
           <Panel className="p-5">
             <WorkspaceSectionHeader title="Dense point cloud" label={selectedCaseDetails.reconstruction?.point_cloud_path ? 'Live backend file' : 'Pending'} />
             <div className="mt-4">
-              <Suspense fallback={<div className="py-8"><LoadingSpinner label="Loading point cloud viewer" /></div>}><PointCloudViewer pointCloudPath={selectedCaseDetails.reconstruction?.point_cloud_path} /></Suspense>
+              <Suspense fallback={<div className="py-8"><LoadingSpinner label="Loading point cloud viewer" /></div>}><PointCloudViewer caseId={selectedCaseId} pointCloudPath={selectedCaseDetails.reconstruction?.point_cloud_path} /></Suspense>
             </div>
           </Panel>
 
@@ -321,7 +346,7 @@ export function WorkspacePage() {
               </table>
             </div>}
           </Panel>
-        </div> : <div className="mt-5 rounded-sm border border-line bg-panel p-5 text-sm text-muted">{selectedCaseSummary ? 'Loading case details from the backend.' : 'Select a case to load its live backend data.'}</div>}</> : activeTab === 'intelligence' ? <><WorkspaceSectionHeader title="Evidence intelligence" label={selectedCaseSummary?.id ?? 'Select a case'} />{detailLoading ? <div className="py-8"><LoadingSpinner label="Loading case details" /></div> : detailError ? <div className="mt-5"><WorkspaceErrorState message={detailError} onRetry={retryCaseDetails} /></div> : selectedCaseDetails ? <IntelligencePanel caseId={selectedCaseDetails.case.id} caseStatus={selectedCaseDetails.case.status} /> : <div className="mt-5 rounded-sm border border-line bg-panel p-5 text-sm text-muted">Select a case to load persisted evidence intelligence.</div>}</> : activeTab === 'investigator' ? <><WorkspaceSectionHeader title="AI Investigator" label={selectedCaseSummary?.id ?? 'Select a case'} />{detailLoading ? <div className="py-8"><LoadingSpinner label="Loading case details" /></div> : detailError ? <div className="mt-5"><WorkspaceErrorState message={detailError} onRetry={retryCaseDetails} /></div> : selectedCaseDetails ? <InvestigatorPanel caseId={selectedCaseDetails.case.id} caseStatus={selectedCaseDetails.case.status} /> : <div className="mt-5 rounded-sm border border-line bg-panel p-5 text-sm text-muted">Select a case to generate an evidence-grounded briefing.</div>}</> : <><WorkspaceSectionHeader title="Reconstruction Intelligence" label={selectedCaseSummary?.id ?? 'Select a case'} />{detailLoading ? <div className="py-8"><LoadingSpinner label="Loading case details" /></div> : detailError ? <div className="mt-5"><WorkspaceErrorState message={detailError} onRetry={retryCaseDetails} /></div> : selectedCaseDetails ? <ReconstructionIntelligencePanel caseId={selectedCaseDetails.case.id} caseStatus={selectedCaseDetails.case.status} /> : <div className="mt-5 rounded-sm border border-line bg-panel p-5 text-sm text-muted">Select a completed case to inspect existing reconstruction artifacts.</div>}</>}
+        </div> : <div className="mt-5 rounded-sm border border-line bg-panel p-5 text-sm text-muted">{selectedCaseSummary ? 'Loading case details from the backend.' : 'Select a case to load its live backend data.'}</div>}
       </Panel>
     </section>
   </div>

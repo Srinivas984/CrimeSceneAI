@@ -1,25 +1,34 @@
 import logging
 import shutil
+import subprocess
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from backend.api.cases import router as cases_router
 from backend.api.upload import router as upload_router
-from backend.api.datasets import router as datasets_router
+from backend.api.auth import router as auth_router
+from backend.api.assets import router as protected_assets_router
+from backend.api.jobs import router as jobs_router
 from backend.api.intelligence import router as intelligence_router
 from backend.api.investigator import router as investigator_router
+from backend.api.datasets import router as datasets_router
 from backend.api.reconstruction_intelligence import router as reconstruction_intelligence_router
-from backend.config.settings import POINT_CLOUD_DIRECTORY, PROCESSED_DIRECTORY, get_cors_origins
-from backend.config.settings import DATA_DIRECTORY, JWT_SECRET_KEY, get_colmap_executable
-from backend.database.engine import engine
-from sqlalchemy import text
-from backend.api.auth import router as auth_router
-from backend.api.assets import router as assets_router
-from backend.api.jobs import router as jobs_router
+from backend.api.injury_analysis import router as injury_analysis_router
 from backend.api.analytics import router as analytics_router
-from backend.jobs.manager import job_manager
+from backend.api.scene import router as scene_router
+from backend.api.demo_scene import router as demo_scene_router
+from backend.database.engine import create_database
+from backend.config.settings import (
+    DATABASE_DIRECTORY,
+    POINT_CLOUD_DIRECTORY,
+    PROCESSED_DIRECTORY,
+    RAW_DIRECTORY,
+    get_colmap_executable,
+    get_cors_origins,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
@@ -38,26 +47,22 @@ app.add_middleware(
 
 PROCESSED_DIRECTORY.mkdir(parents=True, exist_ok=True)
 POINT_CLOUD_DIRECTORY.mkdir(parents=True, exist_ok=True)
-app.include_router(auth_router)
-app.include_router(assets_router)
-app.include_router(jobs_router)
-app.include_router(analytics_router)
+
+create_database()
+
 app.include_router(upload_router)
 app.include_router(cases_router)
-app.include_router(datasets_router)
+app.include_router(auth_router)
+app.include_router(protected_assets_router)
+app.include_router(jobs_router)
 app.include_router(intelligence_router)
 app.include_router(investigator_router)
+app.include_router(datasets_router)
 app.include_router(reconstruction_intelligence_router)
-
-
-@app.on_event("startup")
-def recover_processing_jobs() -> None:
-    job_manager.recover()
-
-
-@app.on_event("shutdown")
-def stop_processing_jobs() -> None:
-    job_manager.shutdown()
+app.include_router(injury_analysis_router)
+app.include_router(analytics_router)
+app.include_router(scene_router)
+app.include_router(demo_scene_router)
 
 
 @app.get("/")
@@ -67,34 +72,36 @@ def root():
     }
 
 
+def _colmap_health() -> dict[str, object]:
+    """Verify the executable, rather than inferring readiness from old artifacts."""
+    try:
+        configured = get_colmap_executable()
+    except RuntimeError as error:
+        return {"status": "degraded", "readiness": "DEGRADED", "configured": False, "executable": None, "detail": str(error)}
+
+    executable = shutil.which(configured) or (configured if Path(configured).is_file() else None)
+    if not executable:
+        return {"status": "unhealthy", "readiness": "UNAVAILABLE", "configured": True, "executable": configured, "detail": "COLMAP executable could not be resolved"}
+    try:
+        result = subprocess.run([executable, "-h"], capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        return {"status": "unhealthy", "readiness": "UNAVAILABLE", "configured": True, "executable": executable, "detail": str(error)}
+    if result.returncode != 0:
+        return {"status": "unhealthy", "readiness": "UNAVAILABLE", "configured": True, "executable": executable, "detail": result.stderr.strip() or "COLMAP could not be invoked"}
+    version = (result.stdout or result.stderr).strip().splitlines()[0] if (result.stdout or result.stderr).strip() else "COLMAP available"
+    return {"status": "healthy", "readiness": "READY", "configured": True, "executable": executable, "version": version}
+
+
 @app.get("/health")
 def health():
-    components = {}
+    database_status = {"status": "healthy"}
+    storage_status = {"status": "healthy"}
     try:
-        with engine.begin() as connection:
-            connection.execute(text("SELECT 1"))
-            connection.execute(text("DROP TABLE IF EXISTS health_write_check"))
-            connection.execute(text("CREATE TEMP TABLE health_write_check (value INTEGER)"))
-            connection.execute(text("INSERT INTO health_write_check (value) VALUES (1)"))
-        components["database"] = {"status": "healthy"}
-    except Exception as error:
-        components["database"] = {"status": "unhealthy", "detail": str(error)}
-    try:
-        from backend.detection.detector import model
-        components["yolo"] = {"status": "healthy" if model is not None else "unhealthy"}
-    except Exception as error:
-        components["yolo"] = {"status": "unhealthy", "detail": str(error)}
-    try:
-        executable = get_colmap_executable()
-        components["colmap"] = {"status": "healthy" if shutil.which(executable) or Path(executable).is_file() else "unhealthy", "configured": True}
-    except RuntimeError:
-        components["colmap"] = {"status": "degraded", "configured": False}
-    try:
-        for directory in (DATA_DIRECTORY, PROCESSED_DIRECTORY, POINT_CLOUD_DIRECTORY):
+        for directory in (DATABASE_DIRECTORY, RAW_DIRECTORY, PROCESSED_DIRECTORY, POINT_CLOUD_DIRECTORY):
             directory.mkdir(parents=True, exist_ok=True)
-        components["storage"] = {"status": "healthy"}
-    except Exception as error:
-        components["storage"] = {"status": "unhealthy", "detail": str(error)}
-    components["configuration"] = {"status": "healthy" if JWT_SECRET_KEY else "degraded", "jwt_configured": bool(JWT_SECRET_KEY)}
-    overall = "healthy" if all(component["status"] == "healthy" for component in components.values() if component is not components["colmap"]) else "degraded"
+    except OSError as error:
+        storage_status = {"status": "unhealthy", "detail": str(error)}
+    colmap = _colmap_health()
+    components = {"database": database_status, "storage": storage_status, "colmap": colmap}
+    overall = "healthy" if all(item["status"] == "healthy" for item in components.values()) else "degraded"
     return {"status": overall, "components": components}

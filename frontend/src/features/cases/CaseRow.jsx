@@ -12,6 +12,7 @@ const statusTones = {
   RECONSTRUCTING: 'evidence',
   RECONSTRUCTION_FAILED: 'evidence',
   COMPLETED: 'success',
+  COMPLETED_WITH_WARNINGS: 'evidence',
 }
 
 export function CaseRow({ caseItem }) {

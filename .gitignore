@@ -1,5 +1,8 @@
 # Virtual Environment
 venv/
+.runtime/
+demo/generated/
+demo/generated-rich/
 
 # Python
 __pycache__/
@@ -30,6 +33,7 @@ dist/
 Thumbs.db
 
 # Data
+data/
 data/database/
 data/raw/
 data/public/
@@ -45,3 +49,23 @@ models/*.onnx
 models/evidence_yolov8.pt
 training/datasets/
 training/runs/
+training/clean_dataset/
+training/experiments/
+training/results/
+/*.pt
+/*.db
+Microsoft/
+
+# Generated reconstruction, render, benchmark and browser artifacts stay local.
+demo/coverage-*/
+demo/detection-recovery-*/
+demo/room-coverage-*/
+demo/showcase-assets/
+demo/showcase-room-*/
+demo/texture-recovery-*/
+demo/validation/
+
+# Local showcase preparation: source media and reversible pre-demo checkpoints.
+.demo-checkpoints/
+demo/evidence-photos/*
+!demo/evidence-photos/.gitkeep

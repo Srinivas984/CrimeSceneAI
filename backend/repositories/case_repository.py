@@ -1,11 +1,13 @@
 from typing import List, Optional
 
+from sqlalchemy import or_
 from sqlmodel import Session, select
 
 from backend.models.case import Case
 from backend.models.detection import Detection
 from backend.models.image import Image
 from backend.models.reconstruction import Reconstruction
+from backend.config.settings import FORENSIC_DETECTION_MIN_CONFIDENCE
 
 
 class CaseRepository:
@@ -48,7 +50,8 @@ class CaseRepository:
     @staticmethod
     def get_detections(
         session: Session,
-        case_id: str
+        case_id: str,
+        include_low_confidence: bool = False,
     ) -> List[Detection]:
 
         statement = (
@@ -56,6 +59,11 @@ class CaseRepository:
             .where(Detection.case_id == case_id)
             .order_by(Detection.created_at.asc())
         )
+
+        if not include_low_confidence:
+            statement = statement.where(
+                ~or_(Detection.low_confidence.is_(True), Detection.confidence < FORENSIC_DETECTION_MIN_CONFIDENCE),
+            )
 
         return list(session.exec(statement).all())
 

@@ -9,7 +9,7 @@ from uuid import uuid4
 from PIL import Image as PillowImage
 from sqlmodel import Session
 
-from backend.config.settings import ALLOWED_IMAGE_TYPES, MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILES, RAW_DIRECTORY
+from backend.config.settings import ALLOWED_IMAGE_TYPES, MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILES, RAW_DIRECTORY, is_low_confidence_detection
 from backend.detection.detector import detect_objects
 from backend.evidence.class_registry import map_evidence_label
 from backend.models.case import Case
@@ -121,6 +121,7 @@ def process_upload(session: Session, files: list[ValidatedUpload]) -> dict:
                     object_name=evidence_label,
                     source_class=detection["class"],
                     confidence=detection["confidence"],
+                    low_confidence=detection.get("low_confidence", is_low_confidence_detection(detection["confidence"])),
                     bbox=detection["bbox"],
                     processed_image=detection_result["processed_image"],
                 ))

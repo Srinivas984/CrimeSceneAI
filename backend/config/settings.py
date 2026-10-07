@@ -47,6 +47,36 @@ BOOTSTRAP_ADMIN_USERNAME = os.getenv("BOOTSTRAP_ADMIN_USERNAME", "admin")
 BOOTSTRAP_ADMIN_PASSWORD = os.getenv("BOOTSTRAP_ADMIN_PASSWORD", "")
 JOB_MAX_CONCURRENT_RECONSTRUCTIONS = int(os.getenv("JOB_MAX_CONCURRENT_RECONSTRUCTIONS", "1"))
 JOB_MAX_RETRIES = int(os.getenv("JOB_MAX_RETRIES", "2"))
+FORENSIC_DETECTION_MIN_CONFIDENCE = float(os.getenv("FORENSIC_DETECTION_MIN_CONFIDENCE", "0.55"))
+FORENSIC_DETECTION_DEDUPLICATION_IOU = float(os.getenv("FORENSIC_DETECTION_DEDUPLICATION_IOU", "0.70"))
+# 15 cm avoids merging distinct hand-held evidence while tolerating small multi-view 3D registration variance.
+ENTITY_LINK_DISTANCE_METERS = float(os.getenv("ENTITY_LINK_DISTANCE_METERS", "0.15"))
+# "openai" denotes the portable OpenAI-compatible Chat Completions protocol. It may
+# target OpenAI itself or a compatible endpoint such as Groq via the base URL below.
+EVIDENCE_NARRATIVE_PROVIDER = os.getenv("EVIDENCE_NARRATIVE_PROVIDER", "openai").strip().lower()
+EVIDENCE_NARRATIVE_OPENAI_MODEL = os.getenv("EVIDENCE_NARRATIVE_OPENAI_MODEL", os.getenv("AI_OPENAI_MODEL", "")).strip()
+EVIDENCE_NARRATIVE_OPENAI_BASE_URL = os.getenv("EVIDENCE_NARRATIVE_OPENAI_BASE_URL", os.getenv("AI_OPENAI_BASE_URL", "https://api.openai.com/v1")).rstrip("/")
+EVIDENCE_NARRATIVE_REASONING_EFFORT = os.getenv("EVIDENCE_NARRATIVE_REASONING_EFFORT", "low").strip().lower()
+
+if not 0 <= FORENSIC_DETECTION_MIN_CONFIDENCE <= 1:
+    raise RuntimeError("FORENSIC_DETECTION_MIN_CONFIDENCE must be between 0 and 1")
+
+if not 0 <= FORENSIC_DETECTION_DEDUPLICATION_IOU <= 1:
+    raise RuntimeError("FORENSIC_DETECTION_DEDUPLICATION_IOU must be between 0 and 1")
+
+if ENTITY_LINK_DISTANCE_METERS <= 0:
+    raise RuntimeError("ENTITY_LINK_DISTANCE_METERS must be greater than zero")
+
+if EVIDENCE_NARRATIVE_PROVIDER not in {"openai", "disabled"}:
+    raise RuntimeError("EVIDENCE_NARRATIVE_PROVIDER must be one of: openai, disabled")
+
+if EVIDENCE_NARRATIVE_REASONING_EFFORT not in {"low", "medium", "high"}:
+    raise RuntimeError("EVIDENCE_NARRATIVE_REASONING_EFFORT must be one of: low, medium, high")
+
+
+def is_low_confidence_detection(confidence: float) -> bool:
+    """Classify a persisted detector confidence without changing its value."""
+    return float(confidence) < FORENSIC_DETECTION_MIN_CONFIDENCE
 
 
 def get_colmap_executable() -> str:

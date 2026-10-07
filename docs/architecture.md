@@ -1,139 +1,115 @@
 # Architecture
 
+## Implemented scope
+
+CrimeSceneAI currently accepts crime-scene photographs/images. A queued, single-node processing workflow performs forensic object detection, optional dense reconstruction, evidence intelligence, and reporting. Crime-scene video ingestion and LiDAR/scanning-based ingestion are future extensions.
+
+The browser can export a WebM flythrough of a reconstructed scene. That is a client-generated visualization output, not crime-scene video input or ingestion.
+
+```mermaid
+flowchart LR
+  Images[Crime-scene images] --> Intake[Authenticated upload intake]
+  Intake --> DB[(SQLite)]
+  Intake --> Queue[Persistent in-process job queue]
+  Queue --> YOLO[Forensic YOLOv8 detection]
+  YOLO --> COLMAP[COLMAP reconstruction]
+  COLMAP --> Graph[Evidence Graph]
+  Graph --> Reasoning[Deterministic grounding / optional LLM]
+  Reasoning --> Reports[PDF reports]
+  Graph --> Workspace[Point-cloud workspace and flythrough]
+  Workspace --> WebM[Browser WebM export]
+```
+
 ## High-level design
 
-The Forensic Intelligence Platform is a single-page React application backed by a FastAPI service. The backend owns persistence, evidence processing, generated assets, and report generation. The browser accesses generated files through the backend's public asset routes rather than direct filesystem paths.
+The React/Vite frontend communicates with FastAPI through authenticated JSON and multipart endpoints. FastAPI owns persistence, processing jobs, generated assets, and report generation. Evidence images and point clouds are served through authenticated asset endpoints rather than direct filesystem or public static routes.
 
 ```mermaid
 flowchart TB
-  Browser[Investigator browser]
+  Browser[Authenticated investigator browser]
   Frontend[React / Vite frontend]
   API[FastAPI application]
   DB[(SQLite)]
-  Detector[YOLO detector]
-  Reconstruction[COLMAP reconstruction]
-  Reports[ReportLab]
-  PublicAssets[Processed images and point clouds]
+  Worker[Durable in-process worker]
+  Assets[Protected evidence and reconstruction assets]
 
   Browser --> Frontend
-  Frontend -->|JSON and multipart requests| API
+  Frontend -->|Bearer-authenticated requests| API
   API --> DB
-  API --> Detector
-  API --> Reconstruction
-  API --> Reports
-  API --> PublicAssets
-  Frontend -->|public asset URLs| PublicAssets
+  API --> Worker
+  Worker --> DB
+  API --> Assets
+  Frontend -->|Authenticated asset requests| API
 ```
 
 ## Backend architecture
 
 | Layer | Responsibility |
 | --- | --- |
-| `backend/api/` | FastAPI routes, request parsing, response models, HTTP errors. |
-| `backend/services/` | Case serialization and evidence upload orchestration. |
-| `backend/repositories/` | Database access for cases, images, detections, and reconstruction records. |
+| `backend/api/` | Authenticated FastAPI routes, request parsing, response models, and HTTP errors. |
+| `backend/services/` | Upload intake, cases, datasets, evaluation, and workflow coordination. |
+| `backend/jobs/` | Persistent job state, worker execution, progress, cancellation, retry, and recovery. |
+| `backend/repositories/` | Database access for cases, graph data, datasets, investigations, jobs, and evaluations. |
 | `backend/models/` | SQLModel persistence models and relationships. |
-| `backend/detection/` | YOLO invocation and processed-image output. |
-| `backend/reconstruction/` | COLMAP command pipeline and PLY publication. |
+| `backend/detection/` | Forensic YOLO model loading and annotated-image output. |
+| `backend/reconstruction/` | COLMAP orchestration and PLY publication. |
+| `backend/evidence/graph/` | Persisted evidence nodes, spatial relationships, clusters, statistics, and factual timeline data. |
+| `backend/ai/reasoning/` | Grounded deterministic reasoning, provider integration, prompt construction, and safety validation. |
 | `backend/reports/` | PDF report rendering. |
-| `backend/config/` | Environment-backed paths, CORS, upload constraints, and COLMAP configuration. |
+| `backend/config/` | Environment-backed paths, CORS, upload constraints, authentication, and COLMAP configuration. |
 
-FastAPI mounts only `/assets/processed` and `/assets/point-clouds`. Raw uploads and the SQLite database remain outside public static routes.
+### Detection model
 
-## Frontend architecture
+The production model path is `models/evidence_yolov8.pt`. It uses the YOLOv8n architecture, initialized from COCO-pretrained YOLOv8n weights and fine-tuned on the custom Roboflow crime-scene dataset imported through the Dataset Manager. COCO is the transfer-learning initialization, not the forensic training dataset.
 
-The frontend uses route-level pages, layouts, reusable shared components, and feature-specific modules.
+The original dataset export had 4,463 images. Leakage-safe cleaning produced a 3,921-image final training/evaluation dataset with 13 forensic classes. If the custom production model is unavailable, the backend falls back to generic `yolov8n.pt`, whose class ontology is COCO rather than the forensic training labels.
+
+### Reasoning architecture
+
+The system does not implement an LSTM event-sequence prediction model. The Evidence Graph turns persisted detections into nodes and deterministic spatial relationships. The Investigator consumes only the persisted graph nodes, relationships, statistics, and factual processing timeline.
 
 ```mermaid
 flowchart LR
-  Routes[Router] --> Layouts[Landing and dashboard layouts]
-  Layouts --> Pages[Pages]
-  Pages --> Features[Feature components]
-  Pages --> Services[API services]
-  Services --> API[FastAPI]
-  Features --> Viewer[React Three Fiber viewer]
+  Detections[Persisted detections] --> Graph[Evidence Graph]
+  Graph --> Rules[Deterministic evidence-grounded rules]
+  Graph --> Provider[Optional OpenAI / Ollama / local compatible provider]
+  Rules --> Validation[Grounding and safety validation]
+  Provider --> Validation
+  Validation --> Briefing[Investigator briefing]
 ```
 
-- `components/common/` contains reusable presentation primitives.
-- `features/` groups domain UI for dashboard, cases, upload, and workspace.
-- `services/api/` isolates Axios calls from UI components.
-- `features/workspace/PointCloudViewer.jsx` loads public PLY assets using Three.js and React Three Fiber.
+The deterministic rules fallback is available without an external provider. Optional providers are configured as OpenAI, Ollama, or a local compatible endpoint. All valid Investigator statements cite structured evidence and relationship IDs. The factual timeline describes processing events only; it does not establish real-world event chronology, causality, identity, guilt, or legal conclusions.
 
-## Database schema overview
+### Computer-vision distinction
 
-```mermaid
-erDiagram
-  CASES ||--o{ IMAGES : contains
-  CASES ||--o{ DETECTIONS : records
-  CASES ||--o| RECONSTRUCTIONS : has
-  IMAGES ||--o{ DETECTIONS : produces
+- **Deep learning:** forensic YOLOv8n detection and the optional LLM provider.
+- **Classical computer vision:** COLMAP feature extraction, matching, mapping, undistortion, stereo, and fusion.
+- **Graph-based deterministic reasoning:** Evidence Graph construction, spatial statistics, relationships, and deterministic Investigator fallback.
 
-  CASES {
-    string id PK
-    string title
-    string status
-    int image_count
-    datetime created_at
-    datetime updated_at
-  }
-  IMAGES {
-    string id PK
-    string case_id FK
-    string file_name
-    string file_path
-    string file_type
-    int file_size
-  }
-  DETECTIONS {
-    string id PK
-    string case_id FK
-    string image_id FK
-    string object_name
-    float confidence
-    string bbox
-  }
-  RECONSTRUCTIONS {
-    string id PK
-    string case_id FK
-    string status
-    string sparse_path
-    string dense_path
-    string point_cloud_path
-  }
-```
-
-`file_path`, sparse paths, and dense paths are internal values. API serialization exposes only approved public processed-image and point-cloud URLs.
-
-## Upload pipeline
+## Upload and processing pipeline
 
 ```mermaid
 sequenceDiagram
   participant UI as Upload page
   participant API as POST /api/upload
-  participant Service as Upload service
   participant DB as SQLite
-  participant YOLO as YOLO
+  participant Queue as Job manager
+  participant Worker as Worker
+  participant YOLO as YOLOv8
+  participant COLMAP as COLMAP
 
-  UI->>API: multipart files[]
-  API->>Service: validated uploads
-  Service->>Service: MIME, extension, size, Pillow checks
-  Service->>DB: create case and image records
-  Service->>YOLO: detect each image
-  YOLO-->>Service: objects and processed image path
-  Service->>DB: persist detection records
-  Service-->>API: upload result
-  API-->>UI: case and detection response
+  UI->>API: authenticated multipart image files
+  API->>API: validate MIME, extension, size, and Pillow payload
+  API->>DB: persist case, images, and job stages
+  API->>Queue: enqueue job
+  API-->>UI: 201 case ID and job ID
+  Queue->>Worker: run persisted job
+  Worker->>YOLO: detect evidence and persist detections
+  Worker->>COLMAP: reconstruct when image requirements are met
+  Worker->>DB: persist reconstruction, graph, investigation, and progress
 ```
 
-The service generates a secure storage filename and preserves the original filename only as metadata.
-
-## YOLO detection flow
-
-1. The upload service writes a validated source image to the case's raw directory.
-2. `detect_objects` invokes the loaded Ultralytics YOLO model.
-3. The annotated image is written to the public processed-assets directory.
-4. Each bounding box is persisted as a `Detection` record.
-5. The API returns class, confidence, bounding box, and public processed-image URL.
+The worker stages are YOLO detection, reconstruction, Evidence Graph, AI investigation, and report preparation. Jobs persist status and stage progress so a single-node deployment can recover or report failure without holding the upload request open.
 
 ## COLMAP reconstruction flow
 
@@ -147,30 +123,32 @@ flowchart TD
   Undistort --> Stereo[patch_match_stereo]
   Stereo --> Fusion[stereo_fusion]
   Fusion --> PLY[dense/fused.ply]
-  PLY --> Public[Public point-cloud copy]
-  Public --> Viewer[Workspace PLY viewer]
+  PLY --> Assets[Authenticated point-cloud asset]
+  Assets --> Viewer[Workspace PLY viewer]
 ```
 
-For uploads with at least five images, the backend calls COLMAP through `COLMAP_EXECUTABLE`. On success, it persists the completed reconstruction and exposes `/assets/point-clouds/{case_id}/fused.ply`.
+For qualifying image sets, the backend calls COLMAP through `COLMAP_EXECUTABLE`. On success it persists reconstruction paths and serves `fused.ply` through the authenticated asset API.
+
+## Evidence intelligence and visualization
+
+1. The workspace loads a completed case and its reconstruction metadata.
+2. The Evidence Graph exposes nodes, relationships, statistics, clusters, and factual timeline data.
+3. `PointCloudViewer` loads the authenticated PLY asset with `PLYLoader`, centers geometry, and renders points with grid, axes, orbit controls, reset camera, loading, and error states.
+4. The flythrough endpoint produces a deterministic spatial waypoint order from persisted graph data. It is explicitly not real-world event chronology.
+5. The browser can capture the WebGL canvas—including the grounded in-canvas caption layer—as a WebM download when MediaRecorder support is available.
+
+## Protected asset access
+
+Raw evidence, processed images, and point clouds remain on backend storage. The authenticated asset routes under `/api/assets/` validate the requested location before serving files. Direct filesystem paths and the SQLite database are not browser-accessible.
 
 ## PDF generation flow
 
 ```mermaid
 flowchart LR
-  Request[GET case report] --> CaseService[Case service]
-  CaseService --> Detail[Case detail model]
+  Request[Authenticated report request] --> CaseService[Case service]
+  CaseService --> Detail[Case detail and investigation]
   Detail --> ReportLab[ReportLab document]
   ReportLab --> PDF[PDF attachment response]
 ```
 
-The report contains the case summary, evidence summary, image list, reconstruction summary, and detection table.
-
-## Three.js visualization flow
-
-1. Workspace loads a selected case through `GET /api/cases/{case_id}`.
-2. The backend response provides `reconstruction.point_cloud_path` only when it is a valid public asset URL.
-3. `PointCloudViewer` converts the path to an API asset URL and loads it with `PLYLoader`.
-4. The viewer centers the geometry and renders points with grid and axes helpers.
-5. Orbit controls, reset camera, point count, suspense loading, and retryable error handling support inspection.
-
-See [API reference](api.md) and [project structure](project-structure.md) for related details.
+The report includes the case summary, evidence, image list, reconstruction summary, and available grounded Investigator content. See [API reference](api.md) and [project structure](project-structure.md) for related details.

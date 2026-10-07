@@ -1,68 +1,97 @@
 # Demo Guide
 
-This guide outlines a concise five-to-ten-minute product demonstration. Add approved screenshots or recordings when preparing a portfolio, presentation, or project submission.
+This guide outlines a concise five-to-ten-minute product demonstration. Use only authorized, non-sensitive image evidence and add approved screenshots or recordings before publishing portfolio material.
+
+## Current scope
+
+The current implementation accepts crime-scene photographs/images. Crime-scene video ingestion and LiDAR/scanning-based ingestion are planned future extensions. The WebM flythrough feature exports a visualization of an already reconstructed scene; it does not ingest or analyse source video.
 
 ## Screenshot placeholders
 
-Use the following labels as placeholders. Store approved captures in a documentation asset directory before linking them in public materials.
-
 | Demo area | Suggested capture | What to show |
 | --- | --- | --- |
-| Dashboard | `dashboard-overview.png` | Live case totals, operational status, and recent activity. |
-| Case management | `case-registry.png` | Search, filters, statuses, and the enterprise case table. |
-| Upload page | `upload-evidence.png` | Multi-image selection, upload summary, queue, and progress. |
-| YOLO detections | `detection-output.png` | Annotated output plus stored evidence objects. |
-| Workspace | `workspace-case-detail.png` | Case metadata, images, detections, and reconstruction status. |
+| Dashboard | `dashboard-overview.png` | Live case totals, job status, and system health. |
+| Dataset Manager | `dataset-manager.png` | Dataset validation, class distribution, and evidence classes. |
+| Upload page | `upload-evidence.png` | Image selection, upload summary, and queued processing state. |
+| YOLO detections | `detection-output.png` | Annotated output and stored forensic evidence objects. |
+| Evidence Graph | `evidence-graph.png` | Evidence nodes, spatial relationships, and statistics. |
+| AI Investigator | `investigator-panel.png` | Grounded observations, cited evidence, and limitations. |
 | 3D viewer | `point-cloud-viewer.png` | Dense PLY cloud, grid, axes, point count, and reset camera. |
-| PDF report | `case-report.pdf` | Cover, evidence summary, image list, and detection table. |
-| Docker startup | `docker-compose-startup.png` | Successful frontend/backend container startup. |
+| Flythrough export | `flythrough-export.png` | Grounded caption, progress, recording state, and WebM export. |
+| PDF report | `case-report.pdf` | Case metadata, evidence, reconstruction, and grounded investigation content. |
 
 ## Suggested demo flow
 
-### 1. Introduce the platform — 30 seconds
+### 1. Upload crime-scene images — 60 seconds
 
-- State the authorized forensic investigation use case.
-- Open the dashboard and identify the API-backed operational view.
+- State that the implemented input is crime-scene photographs/images.
+- Open **Upload Evidence** and select a small, valid set of distinct overlapping images.
+- Explain client-side selection and server-side MIME, extension, size, and Pillow validation.
 
-### 2. Review the case registry — 60 seconds
+### 2. Show background processing — 45 seconds
 
-- Navigate to **Cases**.
-- Demonstrate search, status filtering, and case details available through the workspace.
+- Show that upload intake returns a case and persistent job rather than waiting for all work to finish.
+- Review job progress and its persisted stages.
+- Explain that the single-node worker processes YOLO detection, reconstruction, Evidence Graph, Investigator, and report preparation stages.
 
-### 3. Upload evidence — 90 seconds
+### 3. Review forensic YOLO detection — 45 seconds
 
-- Open **Upload Evidence**.
-- Select a small valid PNG/JPEG set.
-- Explain client-side selection, server-side validation, detection processing, and the upload queue.
+- Open the completed case in the workspace.
+- Show detected evidence classes, confidence values, source images, and annotated outputs.
+- Explain that the production model is a custom forensic YOLOv8n model initialized from COCO-pretrained weights and fine-tuned on the custom crime-scene dataset. COCO is not the forensic training dataset.
 
-### 4. Review detections — 60 seconds
+### 4. Explain COLMAP reconstruction — 60 seconds
 
-- Open the created case in the workspace.
-- Show original evidence metadata, detected object classes, confidence values, and annotated images.
+- Show the completed reconstruction status and registered images.
+- Explain the classical computer-vision stages: feature extraction, matching, mapping, undistortion, stereo, and fusion.
+- Use a completed case built from five or more distinct overlapping photographs.
 
-### 5. Explain reconstruction — 90 seconds
+### 5. Inspect the Evidence Graph — 45 seconds
 
-- Use a completed case created from five or more distinct, overlapping photographs.
-- Show the reconstruction status and the public point-cloud path.
-- Demonstrate point-cloud inspection: orbit, zoom, grid, axes, point count, and reset camera.
+- Open the **Intelligence** tab.
+- Show persisted evidence nodes, deterministic spatial relationships, clusters, statistics, and factual processing timeline.
+- Clarify that these relationships and timeline entries do not prove real-world event chronology or causality.
 
-### 6. Generate a report — 60 seconds
+### 6. Demonstrate the AI Investigator — 45 seconds
 
-- Use **Download Report**.
-- Open the PDF and point out case metadata, evidence summary, image list, reconstruction information, and detection table.
+- Open the **AI Investigator** tab and generate a briefing.
+- Show supporting evidence IDs, relationship IDs, confidence, alternative interpretations, and evidence gaps.
+- Explain that the default fallback is deterministic and evidence-grounded; optional OpenAI, Ollama, or compatible local providers use the same structured input and grounding validation.
 
-### 7. Explain deployment and quality — 30 seconds
+### 7. Inspect the point cloud — 45 seconds
 
-- Show `docker compose up --build` setup.
-- Mention backend pytest, frontend Vitest/lint/build checks, and the GitHub Actions workflow.
+- Return to the workspace viewer.
+- Demonstrate orbit, zoom, pan, grid, axes, point count, and **Reset camera**.
+- Point out that the PLY is loaded through an authenticated backend asset endpoint.
+
+### 8. Run the evidence-grounded flythrough — 30 seconds
+
+- Wait for the flythrough route to load, then select **Play flythrough**.
+- Show waypoint progress, evidence class, and grounded caption.
+- Clarify that the deterministic route is spatially ordered from persisted Evidence Graph data, not an asserted real-world event sequence.
+
+### 9. Export the WebM flythrough — 30 seconds
+
+- Select **Export as Video**. It restarts the flythrough and captures only the browser's WebGL canvas.
+- The recorded canvas includes the point cloud, current evidence class, grounded caption, and waypoint progress; it does not capture unrelated browser UI.
+- The browser downloads `crime-scene-<case-id>-flythrough.webm` to its configured download location. This is a client-generated artifact, not a server-side video or MP4 pipeline.
+- MediaRecorder and WebM codec support vary by browser. Convert a downloaded WebM locally if needed:
+
+  ```bash
+  ffmpeg -i crime-scene-<case-id>-flythrough.webm -c:v libx264 -pix_fmt yuv420p crime-scene-<case-id>-flythrough.mp4
+  ```
+
+### 10. Generate a report — 30 seconds
+
+- Use **Download Report** and review case metadata, evidence, reconstruction information, and available grounded investigation content.
 
 ## Demo preparation checklist
 
 - Use only authorized and non-sensitive image data.
 - Use a valid multi-view scene dataset for reconstruction; duplicate images will not produce a COLMAP model.
 - Confirm `COLMAP_EXECUTABLE` before the demonstration.
-- Start the backend and frontend before recording.
-- Prepare one completed case and one failed/validation example if explaining error handling.
-- Redact case names, image content, and file metadata when publishing screenshots.
+- Start the backend and frontend before the demo.
+- Use a browser with WebGL canvas capture and MediaRecorder if demonstrating WebM export.
+- Redact case names, image content, file metadata, and downloaded video artifacts when publishing screenshots.
 
 For setup instructions, see the [README](../README.md). For route details, see the [API reference](api.md).

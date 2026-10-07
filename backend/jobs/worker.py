@@ -5,6 +5,7 @@ from pathlib import Path
 from sqlmodel import Session
 
 from backend.database.engine import engine
+from backend.config.settings import is_low_confidence_detection
 from backend.detection.detector import detect_objects
 from backend.evidence.class_registry import map_evidence_label
 from backend.evidence.graph.service import EvidenceGraphService
@@ -16,6 +17,7 @@ from backend.models.reconstruction import Reconstruction
 from backend.reconstruction.reconstructor import reconstruct
 from backend.repositories.case_repository import CaseRepository
 from backend.services.evaluation_service import EvaluationService
+from backend.services.case_validation import CaseValidationService
 
 
 logger = logging.getLogger("forensic.jobs.worker")
@@ -49,7 +51,7 @@ def process_job(job_id: str) -> None:
                 if _cancelled(session, job): _finish_cancelled(session, job); return
                 result = detect_objects(image.file_path, image.id)
                 for item in result["detections"]:
-                    CaseRepository.add_detection(session, Detection(case_id=case.id, image_id=image.id, object_name=map_evidence_label(item["class"]), source_class=item["class"], confidence=item["confidence"], bbox=item["bbox"], processed_image=result["processed_image"]))
+                    CaseRepository.add_detection(session, Detection(case_id=case.id, image_id=image.id, object_name=map_evidence_label(item["class"]), source_class=item["class"], confidence=item["confidence"], low_confidence=item.get("low_confidence", is_low_confidence_detection(item["confidence"])), bbox=item["bbox"], processed_image=result["processed_image"]))
                 set_stage(session, job, "YOLO_DETECTION", "RUNNING", 5 + int(index / max(len(images), 1) * 35))
             set_stage(session, job, "YOLO_DETECTION", "COMPLETED", 40); log(session, job.id, "INFO", "YOLO detection completed"); session.commit()
             if _cancelled(session, job): _finish_cancelled(session, job); return
@@ -62,7 +64,11 @@ def process_job(job_id: str) -> None:
                 set_stage(session, job, "RECONSTRUCTION", "COMPLETED", 75); log(session, job.id, "INFO", "Reconstruction skipped: fewer than five images")
             case.status = "COMPLETED"; session.add(case); session.commit()
             set_stage(session, job, "EVIDENCE_GRAPH", "RUNNING", 80); EvidenceGraphService.get_or_build(session, case.id); set_stage(session, job, "EVIDENCE_GRAPH", "COMPLETED", 88)
-            set_stage(session, job, "AI_INVESTIGATION", "RUNNING", 90); InvestigationService.investigate(session, case.id); set_stage(session, job, "AI_INVESTIGATION", "COMPLETED", 96)
+            run_optional_investigation(session, job, case.id)
+            validation = CaseValidationService.apply_processing_result(session, case.id)
+            if validation and not validation["is_showcase_ready"]:
+                log(session, job.id, "WARNING", "Case processing completed with evidence validation warnings")
+                session.commit()
             set_stage(session, job, "REPORT_PREPARATION", "COMPLETED", 100); log(session, job.id, "INFO", "Report is ready for on-demand generation")
             job.status = "COMPLETED"; job.progress = 100; job.completed_at = datetime.now(UTC); job.updated_at = job.completed_at; session.add(job); session.commit()
             EvaluationService.record_case(session, case.id)
@@ -77,3 +83,16 @@ def process_job(job_id: str) -> None:
             job.status = "FAILED"; job.error = str(error); job.completed_at = datetime.now(UTC); job.updated_at = job.completed_at
             log(session, job.id, "ERROR", str(error)); session.add_all([case, job]); session.commit()
             EvaluationService.record_case(session, case.id)
+
+
+def run_optional_investigation(session, job, case_id):
+    """An empty confirmed graph cannot support a briefing; preserve geometry results."""
+    if not CaseRepository.get_detections(session, case_id):
+        reason = "Skipped: no confirmed detection observations support an investigator briefing."
+        set_stage(session, job, "AI_INVESTIGATION", "SKIPPED", 96, error=reason)
+        log(session, job.id, "WARNING", reason)
+        session.commit()
+        return
+    set_stage(session, job, "AI_INVESTIGATION", "RUNNING", 90)
+    InvestigationService.investigate(session, case_id)
+    set_stage(session, job, "AI_INVESTIGATION", "COMPLETED", 96)

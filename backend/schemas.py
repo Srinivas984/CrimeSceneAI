@@ -35,6 +35,7 @@ class DetectionRead(BaseModel):
     object_name: str
     source_class: str | None = None
     confidence: float
+    low_confidence: bool
     bbox: str | None
     processed_image: str | None
     created_at: datetime
@@ -56,11 +57,25 @@ class ReconstructionRead(BaseModel):
     updated_at: datetime
 
 
+class CaseValidationRead(BaseModel):
+    status: str
+    is_showcase_ready: bool
+    issues: list[str]
+    image_count: int
+    detection_count: int
+    confirmed_detection_count: int
+    low_confidence_detection_count: int
+    graph_node_count: int
+    reconstruction_status: str | None
+    reasoning_available: bool
+
+
 class CaseDetailRead(BaseModel):
     case: CaseRead
     images: list[ImageRead]
     detections: list[DetectionRead]
     reconstruction: ReconstructionRead | None
+    validation: CaseValidationRead
 
 
 class UploadDetectionRead(BaseModel):

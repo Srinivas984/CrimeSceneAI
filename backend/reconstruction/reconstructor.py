@@ -1,5 +1,6 @@
 import subprocess
 import shutil
+import struct
 from pathlib import Path
 
 from backend.config.settings import POINT_CLOUD_DIRECTORY, get_colmap_executable
@@ -61,7 +62,14 @@ def reconstruct(case_folder: str, case_id: str):
     if not model_directories:
         raise RuntimeError("COLMAP mapper did not produce a sparse model")
 
-    sparse_model = model_directories[0]
+    # Disconnected models are possible. Densify the best-supported component.
+    def registered_count(path):
+        try:
+            with (path / "images.bin").open("rb") as stream:
+                return struct.unpack("<Q", stream.read(8))[0]
+        except (OSError, struct.error):
+            return 0
+    sparse_model = max(model_directories, key=registered_count)
 
     dense_commands = [
         [
@@ -79,6 +87,8 @@ def reconstruct(case_folder: str, case_id: str):
             "patch_match_stereo",
             "--workspace_path",
             str(dense),
+            "--PatchMatchStereo.geom_consistency=1",
+            "--PatchMatchStereo.filter=1",
         ],
         [
             colmap,

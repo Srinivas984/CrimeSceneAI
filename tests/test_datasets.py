@@ -3,6 +3,8 @@ from io import BytesIO
 
 import pytest
 
+from backend.evidence.class_registry import map_evidence_label
+
 
 def make_archive(files: dict[str, bytes | str]) -> bytes:
     output = BytesIO()
@@ -75,7 +77,8 @@ def test_evidence_classes_are_json_backed_and_include_defaults(client):
     response = client.get("/api/datasets/evidence-classes")
 
     assert response.status_code == 200
-    assert {item["name"] for item in response.json()} >= {"Knife", "Gun", "Mobile Phone", "Unknown"}
+    assert {item["name"] for item in response.json()} >= {"Knife", "Gun", "Hammer", "Mobile Phone", "Unknown"}
+    assert map_evidence_label("Hammer") == "Hammer"
 
 
 @pytest.mark.parametrize(

@@ -7,6 +7,7 @@ from backend.ai.reasoning.safety import validate_instruction
 from backend.evidence.graph.service import EvidenceGraphService
 from backend.models.investigation import Investigation
 from backend.repositories.investigation_repository import InvestigationRepository
+from backend.services.injury_analysis_service import InjuryAnalysisService
 
 
 class InvestigationService:
@@ -18,6 +19,12 @@ class InvestigationService:
             return None
         report, provider, model = ReasoningEngine.investigate(graph, instruction)
         report["timeline"] = graph["timeline"]
+        # Add opt-in injury observations separately; the existing rule-based
+        # scene summary and statement-generation logic remains unchanged.
+        report["injury_findings"] = InjuryAnalysisService.build_briefing_findings(
+            InjuryAnalysisService.list_case_results(session, case_id),
+            graph,
+        )
         investigation = Investigation(case_id=case_id, provider=provider, model=model, result_json=json.dumps(report, sort_keys=True))
         InvestigationRepository.add(session, investigation)
         session.commit()
