@@ -25,6 +25,7 @@ class EvidenceCoordinate:
     source: str
     confidence: float
     observation_count: int = 0
+    central_tracks: frozenset[int] = frozenset()
 
 
 def associate_detection_coordinates(detections, images, case_id: str, reconstruction) -> dict[str, EvidenceCoordinate]:
@@ -163,6 +164,9 @@ def _reconstructed_coordinate(matches, points, bounding_box) -> EvidenceCoordina
         source="reconstructed_3d",
         confidence=round(confidence, 4),
         observation_count=len(matches),
+        central_tracks=frozenset(pid for x, y, pid in matches
+            if abs(x-center_x) <= .35*(bounding_box[2]-bounding_box[0])
+            and abs(y-center_y) <= .35*(bounding_box[3]-bounding_box[1])),
     )
 
 

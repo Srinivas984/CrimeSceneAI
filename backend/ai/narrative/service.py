@@ -47,7 +47,7 @@ class EvidenceNarrativeService:
         injury_results = InjuryAnalysisService.list_case_results(session, case_id)
         injury_findings = InjuryAnalysisService.build_briefing_findings(injury_results, graph)
         prompt = build_evidence_narrative_prompt(graph, injury_findings, language.code)
-        input_hash = hashlib.sha256(json.dumps({"system": prompt["system"], "user": prompt["user"]}, sort_keys=True).encode("utf-8")).hexdigest()
+        input_hash = hashlib.sha256(json.dumps({"system": prompt["system"], "user": prompt["user"], "source_graph_hash": prompt["source_graph_hash"]}, sort_keys=True).encode("utf-8")).hexdigest()
         cached = EvidenceNarrativeRepository.get_for_case(session, case_id, language.code)
         if cached and not regenerate and cached.input_hash == input_hash:
             return _serialize(cached)
@@ -143,7 +143,14 @@ def _generate_with_configured_provider(prompt: dict[str, str]) -> tuple[str, str
             usage.get("prompt_tokens"),
         )
     except requests.RequestException as error:
-        raise ProviderError("The configured Evidence Narrative provider could not be reached or rejected the request") from error
+        status = getattr(getattr(error, 'response', None), 'status_code', None)
+        messages = {
+            401: 'Evidence Narrative provider rejected the API credentials. Check the configured provider key.',
+            403: 'Evidence Narrative provider denied access to the configured model.',
+            413: 'Evidence Narrative request exceeds the provider input limit.',
+            429: 'Evidence Narrative provider rate or quota limit reached. Wait briefly and retry.',
+        }
+        raise ProviderError(messages.get(status, "The configured Evidence Narrative provider could not be reached or rejected the request")) from error
     if not isinstance(output, str):
         raise ProviderError("The configured Evidence Narrative provider returned no text output")
     if not output.strip():

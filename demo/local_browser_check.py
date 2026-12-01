@@ -21,6 +21,7 @@ parser.add_argument('--surface',action='store_true',help='Inspect the separate i
 parser.add_argument('--case-id',help='Validate a completed persisted case')
 parser.add_argument('--showcase-reference', action='store_true', help='Verify authored showcase walkthrough without importing data')
 parser.add_argument('--detection-recovery', action='store_true', help='Verify recovery storyboard and model boxes')
+parser.add_argument('--coverage', action='store_true', help='Verify wider-camera photo-textured reconstruction')
 args=parser.parse_args()
 with Session(engine) as session:
     user=session.exec(select(User).where(User.username==args.username,User.is_active.is_(True))).first()
@@ -32,5 +33,5 @@ with Session(engine) as session:
         env['SCENE_VALIDATION_SURFACE']='1'
     if args.case_id:
         env['SCENE_VALIDATION_CASE']=args.case_id
-result=subprocess.run(['node','demo/validate_detection_recovery.mjs' if args.detection_recovery else 'demo/validate_showcase_reference.mjs' if args.showcase_reference else 'demo/validate_completed_case.mjs' if args.case_id else 'demo/validate_collision_browser.mjs' if args.collision else 'demo/validate_spatial_browser.mjs' if args.spatial else 'demo/validate_calibrated_browser.mjs' if args.calibrated else 'demo/validate_browser.mjs'],env=env)
+result=subprocess.run(['node','demo/validate_coverage.mjs' if args.coverage else 'demo/validate_detection_recovery.mjs' if args.detection_recovery else 'demo/validate_showcase_reference.mjs' if args.showcase_reference else 'demo/validate_completed_case.mjs' if args.case_id else 'demo/validate_collision_browser.mjs' if args.collision else 'demo/validate_spatial_browser.mjs' if args.spatial else 'demo/validate_calibrated_browser.mjs' if args.calibrated else 'demo/validate_browser.mjs'],env=env)
 raise SystemExit(result.returncode)

@@ -131,12 +131,20 @@ def build_scene(session, case_id, include_low_confidence=False):
                              "status": "ESTIMATED" if registered else "UNKNOWN",
                              "segmentation": None, "dimensions": None})
     node_ids = {o["node_id"] for o in observations}
+    for obs in observations:
+        node = by_detection.get(obs["id"])
+        if node and not obs["entity_id"]:
+            group = _json(node.metadata_json, {}).get("estimated_track_group")
+            if group:
+                obs.update(entity_id=group, identity_status="ESTIMATED")
     relationships = [{"id": r.id, "source": r.source_node_id, "target": r.target_node_id,
                       "type": r.relationship, "confidence": r.confidence, "distance": r.distance,
                       "coordinate_frame": "source_image_pixels" if r.same_image else "semantic",
                       "same_image": r.same_image} for r in (EvidenceGraphRepository.get_relationships(session, graph.id) if graph else [])
                      if r.source_node_id in node_ids and r.target_node_id in node_ids]
     dense = POINT_CLOUD_DIRECTORY / case_id / "fused.ply"
+    if not dense.is_file():
+        dense = RAW_DIRECTORY / case_id / "dense" / "fused.ply"
     mesh = RAW_DIRECTORY / case_id / "dense" / "scene-mesh.ply"
     if dense.is_file():
         intelligence["statistics"]["dense_points"] = _read_ply_vertex_count(dense)

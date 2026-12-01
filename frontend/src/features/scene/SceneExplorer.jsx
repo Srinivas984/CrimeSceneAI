@@ -23,7 +23,7 @@ export function SceneExplorer({ scene }) {
   const synthetic = scene.provenance === 'synthetic_ground_truth'
   const [mode,setMode]=useState('forensic'), [selectedId,setSelectedId]=useState(null)
   const [geometryMode,setGeometryMode]=useState(scene.preferred_geometry??(scene.experimental?'cloud':'surface'))
-  const renderScene=useMemo(()=>geometryMode==='cloud'?{...scene,geometry:{...scene.geometry,mesh_url:null}}:scene,[scene,geometryMode])
+  const renderScene=useMemo(()=>geometryMode==='cloud'?{...scene,geometry:{...scene.geometry,mesh_url:null,glb_url:null}}:scene,[scene,geometryMode])
   const [layers,setLayers]=useState({Cameras:false}),[isolated,setIsolated]=useState(false),[uncertainty,setUncertainty]=useState(true)
   const [target,setTarget]=useState(scene.cameras[0] ?? null),[resetKey,setResetKey]=useState(0)
   const [status,setStatus]=useState('Preparing scene…'),[retry,setRetry]=useState(0)
@@ -66,6 +66,7 @@ export function SceneExplorer({ scene }) {
     }catch(error){setVideoMessage(error.message)}
   }
   const selected=scene.evidence.find(e=>e.id===selectedId)
+  const evidence=scene.evidence
   const sourceImage=scene.images.find(i=>i.id===(photoOpen && selected ? selected.image_id : photoId))
   const group=selectObservationGroup(scene.evidence,selected)
   const categories=useMemo(()=>[...new Set(['Weapons','Body observations','Blood evidence','Fingerprints','Footprints','Bullet evidence','Other objects',...scene.evidence.map(e=>e.category)])].sort(),[scene])
@@ -121,7 +122,7 @@ export function SceneExplorer({ scene }) {
     </section>}
     <nav className="scene-modes" aria-label="Scene mode">{modes.map(([key,label])=><button key={key} disabled={recording} className={mode===key?'active':''} aria-pressed={mode===key} onClick={()=>changeMode(key)}>{label}</button>)}</nav>
     <div className="scene-workbench">
-      <aside className="scene-evidence"><h2>{synthetic?'Authored reference objects':'Evidence observations'}</h2><p className="scene-help">{synthetic?'T-markers identify Blender source objects. They are not YOLO detections or recovered evidence.':'Repeated detections may show the same physical object. Only explicit entity links establish identity.'}</p>
+      <aside className="scene-evidence"><h2>{synthetic?'Authored reference objects':'Evidence observations'}</h2><p className="scene-help">{synthetic?'T-markers identify Blender source objects. They are not YOLO detections or recovered evidence.':`${new Set(evidence.filter(o=>o.entity_id).map(o=>o.entity_id)).size} linked item group(s); ${evidence.filter(o=>!o.entity_id).length} unlinked observation(s). Shared camera tracks suggest identity; they do not prove it.`}</p>
         {scene.evidence.length===0&&<p className="scene-notice">No confirmed detection observations. Geometry and source photos remain available.</p>}
         <div className="scene-evidence-list">{scene.evidence.map(e=><button key={e.id} className={e.id===selectedId?'selected':''} onClick={()=>select(e.id)} aria-pressed={e.id===selectedId}>
           <span className="scene-evidence-ref">{e.label}</span><strong>{e.class}</strong><small>{synthetic?'Ground-truth object':`${percentage(e.confidence)} · observation`}</small><small className={isRegistered(e)?'registered':'unknown'}>{synthetic?'Synthetic coordinates':isRegistered(e)?'3D registered · estimated':'3D unknown · photo only'}</small>
@@ -158,14 +159,14 @@ export function SceneExplorer({ scene }) {
             <option value="distance">Object-to-object / two points</option><option value="object-wall">Object-to-wall (select surface)</option>
             <option value="height" disabled={scene.up_axis!=='Y'}>Height (aligned Y axis)</option><option value="room">Room dimension</option><option value="door">Door dimension</option><option value="window">Window dimension</option>
           </select></label>
-          {scene.geometry.mesh_url&&scene.geometry.point_cloud_url&&<><button disabled={recording} aria-pressed={geometryMode==='cloud'} onClick={()=>setGeometryMode('cloud')}>Recovered point cloud</button><button disabled={recording} aria-pressed={geometryMode==='surface'} onClick={()=>setGeometryMode('surface')}>Estimated surface</button></>}
+          {(scene.geometry.mesh_url||scene.geometry.glb_url)&&scene.geometry.point_cloud_url&&<><button disabled={recording} aria-pressed={geometryMode==='cloud'} onClick={()=>setGeometryMode('cloud')}>Recovered point cloud</button><button disabled={recording} aria-pressed={geometryMode==='surface'} onClick={()=>setGeometryMode('surface')}>Estimated surface</button></>}
           <button onClick={()=>{setTarget(scene.cameras[0]??null);setResetKey(v=>v+1)}}>Reset viewpoint</button>
           <button aria-pressed={measuring} onClick={()=>{setMeasuring(v=>!v);setPending(null)}}>{measuring?(pending?'Choose second point':'Choose first point'):'Measure two points'}</button>
           <button disabled={!selected||!isRegistered(selected)} onClick={focus}>Focus evidence</button>
           <button onClick={()=>setRetry(v=>v+1)}>Retry geometry</button>
           <button disabled={!measurements.length&&!annotations.length} onClick={()=>downloadNotes(scene,measurements,annotations,scale)}>Export session notes</button>
         </div>
-        <p className="scene-help scene-control-help">Double-click scene to enter mouse-look. WASD move · Shift faster · Q/E descend/ascend · Esc releases mouse. Drag to orbit when unlocked. {mode==='map'?'Map is an X/Z projection; it is not a surveyed floor plan.':'Collision is available on surfaces only; point clouds do not define solid walls.'}</p>
+        <p className="scene-help scene-control-help">Click the scene, then WASD to move left/right/forward/back. In Free camera, Q/E moves down/up. Left-drag rotates 360°; right-drag pans; scroll zooms. Double-click for mouse-look; Esc releases the mouse. Shift moves faster. {mode==='map'?'Map is an X/Z projection; it is not a surveyed floor plan.':'Collision is available on surfaces only; point clouds do not define solid walls.'}</p>
         {cameraPosition&&<p className="scene-coordinate">Camera: {cameraPosition.map(v=>v.toFixed(3)).join(' / ')} · {scene.units}</p>}
         <div className="scene-photo-strip" aria-label="Source photographs">{scene.images.map((image,i)=><button key={image.id} onClick={()=>{setPhotoId(image.id);setPhotoOpen(true);setSelectedId(null)}}>Photo {String(i+1).padStart(2,'0')}</button>)}</div>
         <details className="scene-quality"><summary>Quality & reconstruction limits</summary><ul>{scene.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul><p>Coverage: {quality.scene_coverage??'not measured'}. Segmentation and physical object dimensions are unavailable unless explicitly recorded. No invented environment objects are added to recovered cases.</p></details>

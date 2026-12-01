@@ -1,6 +1,18 @@
 import { expect, it, vi } from 'vitest'
 import { BoxGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, Points, Raycaster, Vector3 } from 'three'
-import { surfaceBlocksMovement } from '../features/scene/sceneNavigation'
+import { surfaceBlocksMovement, updateOrbitNavigation } from '../features/scene/sceneNavigation'
+
+it('does not override mouse-look or playback with orbit camera updates',()=>{
+  const orbit={enabled:true,update:vi.fn()}
+  updateOrbitNavigation(orbit,true,false)
+  expect(orbit.enabled).toBe(false)
+  expect(orbit.update).not.toHaveBeenCalled()
+  updateOrbitNavigation(orbit,false,true)
+  expect(orbit.update).not.toHaveBeenCalled()
+  updateOrbitNavigation(orbit,false,false)
+  expect(orbit.enabled).toBe(true)
+  expect(orbit.update).toHaveBeenCalledTimes(1)
+})
 
 it('blocks a step crossing a recovered triangle surface, including a hidden layer',()=>{
   const root=new Group(),geometry=new BoxGeometry(.1,2,2),material=new MeshBasicMaterial({side:DoubleSide})

@@ -71,7 +71,7 @@ def main():
         scale = alignment['scale']
         rotation = np.array(alignment['rotation'])
         translation = np.array(alignment['translation'])
-    vertices, faces = [], []
+    vertices, faces, face_objects = [], [], []
     depsgraph = bpy.context.evaluated_depsgraph_get()
     for obj in bpy.context.scene.objects:
         if obj.type != 'MESH' or obj.hide_render:
@@ -83,6 +83,7 @@ def main():
             offset = len(vertices)
             vertices.extend(evaluated.matrix_world @ v.co for v in mesh.vertices)
             faces.extend(tuple(offset + i for i in t.vertices) for t in mesh.loop_triangles)
+            face_objects.extend([obj.name] * len(mesh.loop_triangles))
         finally:
             evaluated.to_mesh_clear()
     if not faces:
@@ -93,7 +94,9 @@ def main():
     triangles = np.array([[vertices[i] for i in face] for face in faces], dtype=float)
     areas = np.linalg.norm(np.cross(triangles[:,1]-triangles[:,0], triangles[:,2]-triangles[:,0]),axis=1)/2
     rng = np.random.default_rng(20260920)
-    chosen = triangles[rng.choice(len(triangles), args.surface_samples, p=areas/areas.sum())]
+    chosen_indices = rng.choice(len(triangles), args.surface_samples, p=areas/areas.sum())
+    chosen = triangles[chosen_indices]
+    sample_objects = np.array(face_objects)[chosen_indices]
     u = np.sqrt(rng.random((args.surface_samples,1))); v = rng.random((args.surface_samples,1))
     samples = (1-u)*chosen[:,0] + u*(1-v)*chosen[:,1] + u*v*chosen[:,2]
     results = []
@@ -116,6 +119,10 @@ def main():
                         'fraction_within_10cm': float(np.mean(distances <= .1)),
                         'two_way': {str(t): {'precision':float(np.mean(distances<=t)), 'completeness':float(np.mean(reverse<=t))} for t in (.02,.05,.10)},
                         'surface_sample_count':len(samples), 'surface_sample_seed':20260920,
+                        'per_object_completeness_5cm': {name: {
+                            'samples': int(np.sum(sample_objects == name)),
+                            'fraction': float(np.mean(reverse[sample_objects == name] <= .05))}
+                            for name in sorted(set(sample_objects))},
                         'completeness_domain':'Area-weighted full authored surfaces, including unobserved/occluded surfaces'})
     report = {'reference_blend': bpy.data.filepath, 'alignment_report': str(Path(args.alignment).resolve()),
               'clouds': results, 'limitations': [

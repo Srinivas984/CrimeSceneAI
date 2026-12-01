@@ -20,6 +20,7 @@ from backend.api.injury_analysis import router as injury_analysis_router
 from backend.api.analytics import router as analytics_router
 from backend.api.scene import router as scene_router
 from backend.api.demo_scene import router as demo_scene_router
+from backend.api.coverage_scene import router as coverage_scene_router
 from backend.database.engine import create_database
 from backend.config.settings import (
     DATABASE_DIRECTORY,
@@ -63,6 +64,7 @@ app.include_router(injury_analysis_router)
 app.include_router(analytics_router)
 app.include_router(scene_router)
 app.include_router(demo_scene_router)
+app.include_router(coverage_scene_router)
 
 
 @app.get("/")

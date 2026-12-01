@@ -1,10 +1,11 @@
 import json
+import hashlib
 from collections import defaultdict
 
 from backend.ai.narrative.languages import DEFAULT_NARRATIVE_LANGUAGE, get_narrative_language
 
 
-PROMPT_VERSION = "evidence-narrative-v6"
+PROMPT_VERSION = "evidence-narrative-v7"
 
 LOCKED_SYSTEM_PROMPT = f"""You write a single evidence narrative for a forensic review interface.
 Use only the structured JSON supplied by the user. Never request or infer from raw images.
@@ -57,6 +58,40 @@ def build_evidence_narrative_prompt(
         "injury_findings": _serialize_injury_findings(injury_findings, reference_by_detection_id),
         "entity_linking": entity_linking,
     }
+    # A short narrative needs representative observations, not the quadratic
+    # all-pairs graph. Keep distinct classes and injury citations traceable.
+    if len(evidence_references) > 12 or len(relationship_references) > 12:
+        selected = []
+        per_class = defaultdict(int)
+        required = {ref for finding in facts['injury_findings'] for ref in finding['evidence_references']}
+        for observation in evidence_references:
+            if observation['reference'] in required or per_class[observation['evidence_class']] < 2:
+                if len(selected) < 12:
+                    selected.append(observation)
+                    per_class[observation['evidence_class']] += 1
+        selected_refs = {item['reference'] for item in selected}
+        relations = [item for item in relationship_references
+            if item['source_evidence'] in selected_refs and item['target_evidence'] in selected_refs][:12]
+        facts['evidence_observations'] = selected
+        facts['relationships'] = relations
+        facts['injury_findings'] = [dict(item, evidence_references=[ref for ref in item['evidence_references'] if ref in selected_refs])
+            for item in facts['injury_findings'] if any(ref in selected_refs for ref in item['evidence_references'])][:12]
+        facts['entity_linking'] = {
+            'unlinked_repeated_classes': entity_linking['unlinked_repeated_classes'],
+            'linked_entities': [item for item in entity_linking['linked_entities']
+                if set(item['supporting_observation_references']).issubset(selected_refs)],
+            'unlinked_repeated_observations': [dict(item, observation_references=[ref for ref in item['observation_references'] if ref in selected_refs])
+                for item in entity_linking['unlinked_repeated_observations']
+                if any(ref in selected_refs for ref in item['observation_references'])],
+        }
+        # Partial linked entities must not be silently reinterpreted as objects.
+        complete_linked_refs = {ref for item in facts['entity_linking']['linked_entities'] for ref in item['supporting_observation_references']}
+        for observation in selected:
+            if observation['entity_state'] == 'linked' and observation['reference'] not in complete_linked_refs:
+                observation['entity_state'] = 'linked_support_omitted'
+        facts['summary_scope'] = 'Representative recorded observations only; omitted records remain in the case. Do not claim exhaustive findings or object counts.'
+        allowed = selected_refs | {item['reference'] for item in relations}
+        citation_map = {ref: item for ref, item in citation_map.items() if ref in allowed}
     return {
         "system": _build_system_prompt(language.name, language.disclaimer),
         "user": json.dumps(facts, sort_keys=True),
@@ -65,6 +100,7 @@ def build_evidence_narrative_prompt(
         "language_code": language.code,
         "language_name": language.name,
         "required_disclaimer": language.disclaimer,
+        "source_graph_hash": hashlib.sha256(json.dumps(graph, sort_keys=True, default=str).encode()).hexdigest(),
     }
 
 

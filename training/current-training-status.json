@@ -1,0 +1,36 @@
+{
+  "state": "TRAINING",
+  "production_replaced": false,
+  "source_sha256": "16ace584a6fc68f91ad1d30a8d9dc58b2d2fd6508dde6e3d2f18cecc62803dbc",
+  "production_sha256": "86252d71cb9ad3605b55ec73e0fff098fe42d91888b159a60b6867441c73782c",
+  "epochs_requested": 15,
+  "profile": "scale-mix",
+  "imgsz": 960,
+  "started_unix": 1795020895.981754,
+  "epoch_completed": 1,
+  "epoch_current": 2,
+  "batches_completed": 1794,
+  "batches_total": 4408,
+  "dataset_yaml": "C:\\Projects\\CrimeSceneAI\\training\\datasets\\weapon-tool-contrast-v1\\data.yaml",
+  "notice": "Resolution fine-tuning experiment, not a demonstrated improvement. No test or showcase images used for training/selection.",
+  "process_id": 26852,
+  "updated_at_utc": "2026-11-18T17:14:34.850625+00:00",
+  "run_directory": "C:\\Projects\\CrimeSceneAI\\training\\experiments\\weapon-tool-contrast-v1",
+  "baseline_validation": {
+    "metrics/precision(B)": 0.727744529361657,
+    "metrics/recall(B)": 0.5854156299543757,
+    "metrics/mAP50(B)": 0.7043790233364472,
+    "metrics/mAP50-95(B)": 0.47214990511092914,
+    "fitness": 0.47214990511092914
+  },
+  "epoch_percent": 40.7,
+  "validation_metrics": {
+    "metrics/precision(B)": 0.71108,
+    "metrics/recall(B)": 0.60676,
+    "metrics/mAP50(B)": 0.63937,
+    "metrics/mAP50-95(B)": 0.39928,
+    "val/box_loss": 0.95959,
+    "val/cls_loss": 2.92137,
+    "val/dfl_loss": 1.40272
+  }
+}

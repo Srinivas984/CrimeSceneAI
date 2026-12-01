@@ -37,6 +37,11 @@ def get_scene(case_id: str, include_low_confidence: bool = False):
                 if recovery.get('source_case_id') == showcase_receipt.get('case_id') and recovery.get('status') == 'COMPLETE':
                     reference_cases.add(recovery.get('case_id'))
             if case_id in reference_cases and (SHOWCASE_DIRECTORY / 'authored-reference.glb').is_file():
+                from backend.api.coverage_scene import MESH
+                if MESH.is_file():
+                    scene['available_views'].append({'path': '/cases/showcase-coverage/scene',
+                        'label': 'Wider-camera photo-textured reconstruction',
+                        'description': 'Recovered furniture and wall fragments from 120 camera views. Estimated surfaces; room coverage remains incomplete.'})
                 scene['available_views'].append({'path': '/cases/showcase-reference/scene',
                     'label': 'Complete Blender reference walkthrough — synthetic',
                     'description': 'Authored source design with reference objects, not detected evidence or photo-recovered geometry. The original reconstruction remains below.'})

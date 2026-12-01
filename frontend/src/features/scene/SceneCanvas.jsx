@@ -1,13 +1,13 @@
 import { Component, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { Box3, BufferGeometry, CanvasTexture, DoubleSide, Float32BufferAttribute, Matrix4, Raycaster, Vector3 } from 'three'
+import { Box3, BufferGeometry, CanvasTexture, DoubleSide, Float32BufferAttribute, Matrix4, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { PointerLockControls } from 'three/examples/jsm/controls/PointerLockControls.js'
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { getSceneAsset } from '../../services/api/scene'
 import { cameraFieldOfView, confidenceColor, filterEvidence } from './sceneMath'
-import { surfaceBlocksMovement } from './sceneNavigation'
+import { surfaceBlocksMovement, updateOrbitNavigation } from './sceneNavigation'
 
 function disposeAsset(asset) {
   if (asset?.geometry) asset.geometry.dispose()
@@ -49,6 +49,20 @@ function useSceneGeometry(scene, retry, onStatus) {
     getSceneAsset(url, controller.signal).then(async bytes => {
       if (glbUrl) {
         const gltf = await new GLTFLoader().parseAsync(bytes, '')
+        if (scene.provenance === 'photographic_reconstruction') {
+          // Photographs already contain scene illumination. Additional lights
+          // wash out recovered texture detail and do not recover missing geometry.
+          gltf.scene.traverse(object => {
+            if (!object.isMesh) return
+            const convert = material => {
+              const display = new MeshBasicMaterial({ map: material.map, color: material.color,
+                vertexColors: material.vertexColors, side: DoubleSide })
+              material.dispose()
+              return display
+            }
+            object.material = Array.isArray(object.material) ? object.material.map(convert) : convert(object.material)
+          })
+        }
         loaded = { object: gltf.scene }
       } else {
         let geometry = new PLYLoader().parse(bytes)
@@ -64,10 +78,10 @@ function useSceneGeometry(scene, retry, onStatus) {
       }
       if (!alive) { disposeAsset(loaded); return }
       setAsset(loaded)
-      onStatus(loaded.object ? 'Synthetic ground-truth geometry loaded' : `${loaded.isMesh ? 'Estimated surface' : 'Point cloud'} · ${loaded.geometry.getAttribute('position').count.toLocaleString()} rendered vertices`)
+      onStatus(loaded.object ? (scene.provenance === 'synthetic_ground_truth' ? 'Synthetic ground-truth geometry loaded' : 'Estimated photo-textured reconstruction loaded') : `${loaded.isMesh ? 'Estimated surface' : 'Point cloud'} · ${loaded.geometry.getAttribute('position').count.toLocaleString()} rendered vertices`)
     }).catch(error => { if (alive) onStatus(`Geometry unavailable: ${error.message}. Sparse preview remains available; retry below.`) })
     return () => { alive = false; controller.abort(); disposeAsset(loaded) }
-  }, [glbUrl, meshUrl, cloudUrl, retry, onStatus, transform])
+  }, [glbUrl, meshUrl, cloudUrl, retry, onStatus, transform, scene.provenance])
   return asset
 }
 
@@ -101,20 +115,38 @@ function Navigation({ mode, cameraMode, target, bounds, surfaceRef, resetKey, on
   const radius = Math.max(bounds.getSize(new Vector3()).length()/2, 1)
   useEffect(() => {
     const orbit = new OrbitControls(camera, gl.domElement)
-    orbit.enableDamping = true; orbit.target.copy(center)
+    orbit.enableDamping = true; orbit.enablePan = true; orbit.target.copy(center)
     const walk = new PointerLockControls(camera, gl.domElement)
     controls.current = orbit; pointer.current = walk
+    const canvas = gl.domElement
+    const previousTabIndex = canvas.getAttribute('tabindex')
+    canvas.tabIndex = 0
+    const focus = () => canvas.focus({ preventScroll: true })
     const onKey = e => {
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable) return
       if (e.code === 'Escape') { walk.unlock(); keys.current.clear(); return }
+      if (!walk.isLocked && document.activeElement !== canvas) return
+      if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE'].includes(e.code)) e.preventDefault()
       if (e.type === 'keydown') keys.current.add(e.code); else keys.current.delete(e.code)
     }
     const clear = () => keys.current.clear()
+    const release = () => {
+      // Resume orbit at the direction chosen with mouse-look, not its old pivot.
+      camera.getWorldDirection(velocity.current)
+      orbit.target.copy(camera.position).add(velocity.current)
+      velocity.current.set(0,0,0)
+      clear()
+    }
     const lock = () => { if (cameraMode !== 'third' && (mode === 'walk' || mode === 'forensic')) walk.lock() }
     window.addEventListener('keydown', onKey); window.addEventListener('keyup', onKey); window.addEventListener('blur', clear)
+    canvas.addEventListener('pointerdown', focus); canvas.addEventListener('blur', clear)
+    walk.addEventListener('unlock', release)
     gl.domElement.addEventListener('dblclick', lock)
     return () => {
+      walk.removeEventListener('unlock', release)
       walk.unlock(); walk.dispose(); orbit.dispose(); clear()
+      canvas.removeEventListener('pointerdown', focus); canvas.removeEventListener('blur', clear)
+      if (previousTabIndex === null) canvas.removeAttribute('tabindex'); else canvas.setAttribute('tabindex', previousTabIndex)
       gl.domElement.removeEventListener('dblclick', lock)
       window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKey); window.removeEventListener('blur', clear)
     }
@@ -139,9 +171,10 @@ function Navigation({ mode, cameraMode, target, bounds, surfaceRef, resetKey, on
   }, [camera, center, mode, radius, resetKey, target, cameraMode])
   useFrame((state, delta) => {
     const walk = pointer.current
-    if (controls.current) { controls.current.enabled = !walk?.isLocked && !playing; if (!playing) controls.current.update() }
+    updateOrbitNavigation(controls.current, walk?.isLocked, playing)
     const thirdPerson = cameraMode === 'third' && ['walk','forensic'].includes(mode)
-    if ((walk?.isLocked || thirdPerson) && !playing) {
+    const focusedNavigation = document.activeElement === gl.domElement && ['walk','forensic'].includes(mode)
+    if ((walk?.isLocked || focusedNavigation) && !playing) {
       const direction = new Vector3()
       camera.getWorldDirection(direction)
       const navigationUp=metricUp ? new Vector3(0,1,0) : camera.up
@@ -164,7 +197,7 @@ function Navigation({ mode, cameraMode, target, bounds, surfaceRef, resetKey, on
           thirdPerson ? controls.current.target : camera.position, movement, step, radius*.015)
         if (!hit) {
           camera.position.addScaledVector(movement,step)
-          if (thirdPerson) controls.current.target.addScaledVector(movement,step)
+          if (!walk?.isLocked) controls.current.target.addScaledVector(movement,step)
         }
         else velocity.current.set(0,0,0)
       }

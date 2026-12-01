@@ -17,12 +17,12 @@ def digest(path):
     return value.digest()
 
 
-def experimental_observations(session, demo_directory, sparse_directory, include_low_confidence=False):
+def experimental_observations(session, demo_directory, sparse_directory, include_low_confidence=False, source_case_id=None):
     """No graph nodes/coordinates are copied or updated in the source case."""
     receipt = Path(demo_directory)/'import-receipt.json'
-    if not receipt.is_file():
+    if source_case_id is None and not receipt.is_file():
         return [], ['No imported source case is linked to this experiment.']
-    case_id = json.loads(receipt.read_text(encoding='utf-8'))['case_id']
+    case_id = source_case_id or json.loads(receipt.read_text(encoding='utf-8'))['case_id']
     images = CaseRepository.get_images(session, case_id)
     by_id = {image.id: image for image in images}
     accepted, verified, warnings = [], {}, []

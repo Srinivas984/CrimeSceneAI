@@ -97,3 +97,37 @@ def _distance(first: EntityLinkCandidate, second: EntityLinkCandidate) -> float:
 
 def _normalise_class(value: str) -> str:
     return str(value).strip().casefold()
+
+
+def shared_track_groups(detections, coordinates):
+    """Conservative scene-local same-instance hypotheses, not verified identities."""
+    from itertools import combinations
+    pool = [d for d in detections if not d.entity_id and d.image_id
+            and _normalise_class(d.object_name) in {"knife", "hammer", "gun", "handgun"}
+            and coordinates[d.id].source == RECONSTRUCTED_3D_SOURCE]
+    neighbors = {d.id: set() for d in pool}
+    photos = {d.id: d.image_id for d in pool}
+    for a, b in combinations(pool, 2):
+        if a.image_id == b.image_id or a.object_name.casefold() != b.object_name.casefold():
+            continue
+        x, y = coordinates[a.id].central_tracks, coordinates[b.id].central_tracks
+        overlap = len(x & y)
+        if overlap >= 3 and overlap * 2 >= max(len(x), len(y)):
+            neighbors[a.id].add(b.id)
+            neighbors[b.id].add(a.id)
+    groups = []
+    seen = set()
+    for root in sorted(neighbors):
+        if root in seen:
+            continue
+        pending, component = [root], set()
+        while pending:
+            item = pending.pop()
+            if item not in component:
+                component.add(item)
+                pending.extend(neighbors[item] - component)
+        seen.update(component)
+        if (len(component) > 1 and len({photos[i] for i in component}) == len(component)
+                and all(neighbors[i] == component - {i} for i in component)):
+            groups.append(sorted(component))
+    return groups

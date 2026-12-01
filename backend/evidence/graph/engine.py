@@ -7,18 +7,21 @@ from uuid import NAMESPACE_URL, uuid5
 
 from backend.evidence.class_registry import map_evidence_label
 from backend.evidence.graph.registration import associate_detection_coordinates
+from backend.evidence.graph.entity_linking import shared_track_groups
 from backend.detection.deduplication import deduplicate_same_image_detections
 from backend.config.settings import FORENSIC_DETECTION_DEDUPLICATION_IOU
 from backend.models.evidence_graph import EvidenceGraphNode, EvidenceGraphRelationship
 
 
-EVIDENCE_GRAPH_BUILD_VERSION = 3
+EVIDENCE_GRAPH_BUILD_VERSION = 4
 
 
 def build_evidence_graph(detections, images, case, reconstruction) -> tuple[list[EvidenceGraphNode], list[EvidenceGraphRelationship], dict[str, object], list[dict[str, str]]]:
     image_names = {image.id: image.file_name for image in images}
     detections = deduplicate_same_image_detections(detections, FORENSIC_DETECTION_DEDUPLICATION_IOU)
     coordinates = associate_detection_coordinates(detections, images, case.id, reconstruction)
+    inferred = {item: _stable_id("track-group", case.id, *group)
+                for group in shared_track_groups(detections, coordinates) for item in group}
     nodes = []
     for detection in sorted(detections, key=lambda item: (item.created_at, item.id)):
         original_class = detection.source_class or detection.object_name
@@ -44,6 +47,7 @@ def build_evidence_graph(detections, images, case, reconstruction) -> tuple[list
             metadata_json=json.dumps({
                 "detection_id": detection.id,
                 "entity_id": detection.entity_id,
+                "estimated_track_group": inferred.get(detection.id),
                 "created_at": detection.created_at.isoformat(),
                 "processed_image": detection.processed_image,
                 "image_plane_coordinates": {"x": center[0], "y": center[1]} if center else None,
